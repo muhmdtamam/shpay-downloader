@@ -251,3 +251,178 @@ export async function douyin(url) {
 export async function aio(url) {
   return nexray('aio', url);
 }
+
+// --- rahmad.cloud: multi-platform provider, used as an extra fallback
+// alongside ab-downloader/nexray/synox for most platforms, and as the only
+// source for platforms (Bluesky, Snapchat, SoundCloud) that had none before.
+// Response shapes aren't uniform across its endpoints (ytmp3 for example
+// returns a flat { title, thumbnail, audio_url } with no nested "result"),
+// so normalizeRahmad() below is deliberately loose about where it looks.
+// ---------------------------------------------------------------
+
+function guessExt(u = '') {
+  const clean = u.split('?')[0].split('#')[0];
+  const m = clean.match(/\.([a-zA-Z0-9]{2,5})$/);
+  return m ? m[1].toLowerCase() : '';
+}
+
+function guessType(u = '') {
+  const ext = guessExt(u);
+  if (['mp3', 'm4a', 'aac', 'wav', 'ogg', 'opus'].includes(ext)) return 'audio';
+  if (['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp'].includes(ext)) return 'image';
+  return 'video';
+}
+
+function normalizeRahmad(raw, sourceLabel) {
+  if (!raw || raw.status !== true) return null;
+  const r = raw.result || raw.data || raw;
+  const medias = [];
+
+  const arr = r.medias || r.media || r.formats || r.downloads || r.urls;
+  if (Array.isArray(arr)) {
+    arr.forEach((m) => {
+      if (typeof m === 'string') {
+        medias.push({ url: m, extension: guessExt(m) || 'mp4', quality: '', type: guessType(m) });
+        return;
+      }
+      const mUrl = m.url || m.download_url || m.link || m.download;
+      if (!mUrl) return;
+      medias.push({
+        url: mUrl,
+        extension: m.extension || m.ext || m.format || guessExt(mUrl) || 'mp4',
+        quality: m.quality || m.resolution || '',
+        type: m.type || (m.audio ? 'audio' : guessType(mUrl)),
+      });
+    });
+  }
+
+  if (r.audio_url) {
+    medias.push({ url: r.audio_url, extension: r.audio_format || guessExt(r.audio_url) || 'mp3', quality: '', type: 'audio' });
+  }
+  if (r.video_url) {
+    medias.push({ url: r.video_url, extension: r.video_format || guessExt(r.video_url) || 'mp4', quality: '', type: 'video' });
+  }
+
+  if (medias.length === 0) {
+    const single = r.download_url || r.url;
+    if (single) {
+      medias.push({
+        url: single,
+        extension: r.format || r.ext || guessExt(single) || 'mp4',
+        quality: r.quality || '',
+        type: r.type || guessType(single),
+      });
+    }
+  }
+
+  if (medias.length === 0) return null;
+
+  return {
+    status: true,
+    author: r.creator || sourceLabel,
+    result: {
+      title: r.title || '',
+      thumbnail: r.thumbnail || r.thumb || '',
+      statistics: {},
+      medias,
+    },
+  };
+}
+
+async function rahmad(path, url) {
+  try {
+    const { data } = await httpGet(`https://api.rahmad.cloud/api/${path}`, { url });
+    return normalizeRahmad(data, `rahmad.cloud/${path}`);
+  } catch {
+    return null;
+  }
+}
+
+export async function rahmadYtmp3(url) {
+  return rahmad('ytmp3/download', url);
+}
+
+export async function rahmadYtmp4(url) {
+  return rahmad('ytmp4/download', url);
+}
+
+// Combined YouTube source: hits ytmp3 + ytmp4 in parallel and merges them
+// into one result so the caller gets both an audio and a video media entry
+// from a single "source" slot, same as the other YouTube providers do.
+export async function rahmadYoutubeCombined(url) {
+  const [mp3, mp4] = await Promise.all([
+    rahmad('ytmp3/download', url).catch(() => null),
+    rahmad('ytmp4/download', url).catch(() => null),
+  ]);
+  if (!mp3 && !mp4) return null;
+
+  const medias = [];
+  if (mp4 && mp4.result.medias[0]) medias.push({ ...mp4.result.medias[0], type: 'video' });
+  if (mp3 && mp3.result.medias[0]) medias.push({ ...mp3.result.medias[0], type: 'audio' });
+  if (medias.length === 0) return null;
+
+  const base = mp4 || mp3;
+  return {
+    status: true,
+    author: 'rahmad.cloud',
+    result: {
+      title: base.result.title || '',
+      thumbnail: base.result.thumbnail || '',
+      statistics: {},
+      medias,
+    },
+  };
+}
+
+export async function rahmadBluesky(url) {
+  return rahmad('bluesky/download', url);
+}
+
+export async function rahmadCapcut(url) {
+  return rahmad('capcut/download', url);
+}
+
+export async function rahmadDouyin(url) {
+  return rahmad('douyin/download', url);
+}
+
+export async function rahmadFacebook(url) {
+  return rahmad('facebook/download', url);
+}
+
+// Note: no "/download" segment on this one — matches the endpoint as given.
+export async function rahmadInstagram(url) {
+  return rahmad('instagram', url);
+}
+
+export async function rahmadSnapchat(url) {
+  return rahmad('snapchat/download', url);
+}
+
+export async function rahmadPinterest(url) {
+  return rahmad('pinterest/download', url);
+}
+
+export async function rahmadSpotify(url) {
+  return rahmad('spotify/download', url);
+}
+
+export async function rahmadSoundcloud(url) {
+  return rahmad('soundcloud/download', url);
+}
+
+export async function rahmadTerabox(url) {
+  return rahmad('terabox/download', url);
+}
+
+export async function rahmadTiktok(url) {
+  return rahmad('tiktok/download', url);
+}
+
+export async function rahmadThreads(url) {
+  return rahmad('threads/download', url);
+}
+
+export async function rahmadTwitter(url) {
+  return rahmad('twitter/download', url);
+}

@@ -23,6 +23,9 @@ const THREADS_REGEX = /threads\.net/i;
 const CAPCUT_REGEX = /capcut\.com/i;
 const GDRIVE_REGEX = /drive\.google\.com/i;
 const SPOTIFY_REGEX = /open\.spotify\.com/i;
+const BLUESKY_REGEX = /bsky\.app/i;
+const SNAPCHAT_REGEX = /snapchat\.com/i;
+const SOUNDCLOUD_REGEX = /soundcloud\.com/i;
 
 // YouTube's CDN (googlevideo.com) checks this on some links — without it,
 // a perfectly valid link can 403 when fetched from a server instead of a
@@ -50,6 +53,7 @@ async function abThenApi(abCall, apiCandidates) {
 // ---------------------------------------------------------------
 async function resolveYoutube(url) {
   const sources = [
+    () => P.rahmadYoutubeCombined(url), // rahmad.cloud ytmp3+ytmp4 — confirmed working, tried first
     () => P.youtubeSavefromDirect(url), // direct savefrom.net scrape — primary MP3 fix
     () => AB.youtube(url), // ab-downloader
     () => P.youtubeFaa(url), // fast dedicated mp4 endpoint (video only, no mp3)
@@ -94,42 +98,56 @@ async function resolveYoutube(url) {
 }
 
 async function resolveSource(url) {
-  // Spotify: ab-downloader only — no direct-API provider exists for it in
-  // this project, so there is nothing to fall back to.
+  // Spotify: ab-downloader first, rahmad.cloud as a fallback now that a
+  // direct-API provider for it finally exists.
   if (SPOTIFY_REGEX.test(url)) {
-    return AB.spotify(url);
+    return abThenApi(() => AB.spotify(url), [() => P.rahmadSpotify(url)]);
   }
 
   if (YOUTUBE_REGEX.test(url)) {
     return resolveYoutube(url);
   }
 
+  // Bluesky, Snapchat, SoundCloud: no other provider in this project covers
+  // them, so rahmad.cloud is the only source.
+  if (BLUESKY_REGEX.test(url)) {
+    return P.rahmadBluesky(url);
+  }
+
+  if (SNAPCHAT_REGEX.test(url)) {
+    return P.rahmadSnapchat(url);
+  }
+
+  if (SOUNDCLOUD_REGEX.test(url)) {
+    return P.rahmadSoundcloud(url);
+  }
+
   if (INSTAGRAM_REGEX.test(url)) {
-    return abThenApi(() => AB.igdl(url), [() => P.aio(url), () => P.synoxAllInOne(url)]);
+    return abThenApi(() => AB.igdl(url), [() => P.rahmadInstagram(url), () => P.aio(url), () => P.synoxAllInOne(url)]);
   }
 
   if (TIKTOK_REGEX.test(url)) {
-    return abThenApi(() => AB.ttdl(url), [() => P.aio(url), () => P.synoxAllInOne(url)]);
+    return abThenApi(() => AB.ttdl(url), [() => P.rahmadTiktok(url), () => P.aio(url), () => P.synoxAllInOne(url)]);
   }
 
   if (FACEBOOK_REGEX.test(url)) {
-    return abThenApi(() => AB.fbdown(url), [() => P.aio(url), () => P.synoxAllInOne(url)]);
+    return abThenApi(() => AB.fbdown(url), [() => P.rahmadFacebook(url), () => P.aio(url), () => P.synoxAllInOne(url)]);
   }
 
   if (TWITTER_REGEX.test(url)) {
-    return abThenApi(() => AB.twitter(url), [() => P.aio(url), () => P.synoxAllInOne(url)]);
+    return abThenApi(() => AB.twitter(url), [() => P.rahmadTwitter(url), () => P.aio(url), () => P.synoxAllInOne(url)]);
   }
 
   if (PINTEREST_REGEX.test(url)) {
-    return abThenApi(() => AB.pinterest(url), [() => P.aio(url), () => P.synoxAllInOne(url)]);
+    return abThenApi(() => AB.pinterest(url), [() => P.rahmadPinterest(url), () => P.aio(url), () => P.synoxAllInOne(url)]);
   }
 
   if (THREADS_REGEX.test(url)) {
-    return abThenApi(() => AB.threads(url), [() => P.aio(url), () => P.synoxAllInOne(url)]);
+    return abThenApi(() => AB.threads(url), [() => P.rahmadThreads(url), () => P.aio(url), () => P.synoxAllInOne(url)]);
   }
 
   if (CAPCUT_REGEX.test(url)) {
-    return abThenApi(() => AB.capcut(url), [() => P.aio(url), () => P.synoxAllInOne(url)]);
+    return abThenApi(() => AB.capcut(url), [() => P.rahmadCapcut(url), () => P.aio(url), () => P.synoxAllInOne(url)]);
   }
 
   if (GDRIVE_REGEX.test(url)) {
@@ -141,7 +159,7 @@ async function resolveSource(url) {
   }
 
   if (DOUYIN_REGEX.test(url)) {
-    return abThenApi(() => AB.aio(url), [() => P.douyin(url), () => P.aio(url), () => P.synoxAllInOne(url)]);
+    return abThenApi(() => AB.aio(url), [() => P.rahmadDouyin(url), () => P.douyin(url), () => P.aio(url), () => P.synoxAllInOne(url)]);
   }
 
   // Anything unrecognized: ab-downloader's generic aio() first, then the
@@ -163,10 +181,40 @@ export default async function handler(req, res) {
     // not covered by ab-downloader ---
     if (TERABOX_REGEX.test(url)) {
       const data = await P.terabox(url);
+
+      // Primary (nexray) TeraBox source returns a distinct file-list shape
+      // (result.file/result.files). rahmad.cloud is a different shape
+      // (normalized to result.medias like every other provider), so it's
+      // only used as a fallback here and adapted into the same file-list
+      // format rather than assumed to match nexray's structure.
       if (!data) {
-        return res
-          .status(400)
-          .json({ status: false, message: 'Gagal ambil data dari TeraBox. Link mungkin invalid/private.' });
+        const fallback = await P.rahmadTerabox(url);
+        if (!fallback) {
+          return res
+            .status(400)
+            .json({ status: false, message: 'Gagal ambil data dari TeraBox. Link mungkin invalid/private.' });
+        }
+
+        const files = (fallback.result.medias || []).map((m, i) => {
+          const ext = m.extension || extFromUrl(m.url) || 'bin';
+          const meta = iconFor(ext);
+          return {
+            name: `${(fallback.result.title || 'file').slice(0, 40)} #${i + 1}`,
+            size: null,
+            is_folder: false,
+            extension: ext,
+            icon: meta.icon,
+            type: m.type || meta.type,
+            url: makeToken(host, m.url, ext, m.type || meta.type),
+          };
+        });
+
+        return res.status(200).json({
+          status: true,
+          kind: 'terabox',
+          author: fallback.author,
+          result: { total_file: files.length, total_folder: 0, files },
+        });
       }
 
       const rawFiles = data.result.file || data.result.files || [];
