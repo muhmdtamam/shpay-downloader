@@ -142,3 +142,45 @@ export function firstSuccess(entries) {
 export function httpGet(url, params) {
   return axios.get(url, { params, timeout: PROVIDER_TIMEOUT, headers: { 'User-Agent': 'Mozilla/5.0' } });
 }
+
+// ---------------------------------------------------------------
+// Checks a media URL actually streams before it's ever handed to the user.
+// This is specifically what was silently turning YouTube MP3 downloads into
+// a failed .txt file: the provider APIs happily return a link, but YouTube's
+// own CDN (googlevideo.com) often 403s that same link when a *different*
+// server (our edge function) fetches it a moment later. Catching that here
+// means downloader.js can just try the next source instead of shipping a
+// dead link to the browser.
+// ---------------------------------------------------------------
+const VERIFY_TIMEOUT = 6000;
+
+export async function verifyMediaUrl(url, extraHeaders = {}) {
+  const headers = { 'User-Agent': 'Mozilla/5.0', ...extraHeaders };
+
+  try {
+    const res = await axios.head(url, {
+      timeout: VERIFY_TIMEOUT,
+      maxRedirects: 5,
+      validateStatus: () => true,
+      headers,
+    });
+    if (res.status < 400 && !isNonFileResponse(res.headers['content-type'] || '')) return true;
+  } catch {
+    // fall through to the ranged-GET retry below
+  }
+
+  // Some CDNs (notably googlevideo) reject HEAD outright but accept a
+  // ranged GET — retry once with a tiny range before giving up entirely.
+  try {
+    const res = await axios.get(url, {
+      timeout: VERIFY_TIMEOUT,
+      maxRedirects: 5,
+      validateStatus: () => true,
+      responseType: 'arraybuffer',
+      headers: { ...headers, Range: 'bytes=0-2048' },
+    });
+    return res.status < 400 && !isNonFileResponse(res.headers['content-type'] || '');
+  } catch {
+    return false;
+  }
+}

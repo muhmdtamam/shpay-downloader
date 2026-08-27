@@ -5,6 +5,7 @@ import {
   formatBytes,
   makeToken,
   firstSuccess,
+  verifyMediaUrl,
 } from './_lib.js';
 import * as P from './_providers.js';
 import * as AB from './_ab.js';
@@ -23,6 +24,11 @@ const CAPCUT_REGEX = /capcut\.com/i;
 const GDRIVE_REGEX = /drive\.google\.com/i;
 const SPOTIFY_REGEX = /open\.spotify\.com/i;
 
+// YouTube's CDN (googlevideo.com) checks this on some links — without it,
+// a perfectly valid link can 403 when fetched from a server instead of a
+// browser tab.
+const YOUTUBE_FETCH_HEADERS = { Referer: 'https://www.youtube.com/', Origin: 'https://www.youtube.com' };
+
 // ---------------------------------------------------------------
 // Source priority: npm ab-downloader FIRST, direct-API providers as
 // fallback ONLY if ab-downloader errors/times out/returns nothing usable.
@@ -35,17 +41,56 @@ async function abThenApi(abCall, apiCandidates) {
   return firstSuccess(apiCandidates);
 }
 
-// For YouTube specifically: if whichever source won didn't come back with
-// an audio-only track, ask the savefrom scraper (direct first, siputzx-
-// wrapped as backup) to fill it in. Runs *after* we already have a result,
-// so it never blocks the response — best-effort enrichment, not a dependency.
-async function ensureYoutubeAudio(data, url) {
-  const hasAudio = (data.result.medias || []).some((m) => m.type === 'audio');
-  if (hasAudio) return data;
-  const extra = (await P.youtubeSavefromDirect(url)) || (await P.youtubeSavefrom(url));
-  const extraAudio = extra && (extra.result.medias || []).find((m) => m.type === 'audio');
-  if (extraAudio) data.result.medias.push(extraAudio);
-  return data;
+// ---------------------------------------------------------------
+// YouTube MP3 fix: don't just trust whichever source answers first. Try
+// each source in priority order and VERIFY the audio link actually streams
+// (HEAD/ranged-GET, see _lib.js) before returning it. This is what stops a
+// dead/403 googlevideo link from ever reaching the user as a fake "MP3"
+// that turns into a failed .txt download.
+// ---------------------------------------------------------------
+async function resolveYoutube(url) {
+  const sources = [
+    () => P.youtubeSavefromDirect(url), // direct savefrom.net scrape — primary MP3 fix
+    () => AB.youtube(url), // ab-downloader
+    () => P.youtubeFaa(url), // fast dedicated mp4 endpoint (video only, no mp3)
+    () => P.youtubeSavefrom(url), // savefrom via siputzx wrapper
+    () => P.synoxYoutube(url),
+    () => P.synoxAllInOne(url),
+  ];
+
+  let bestVideoOnly = null;
+
+  for (const getSource of sources) {
+    let data;
+    try {
+      data = await getSource();
+    } catch {
+      continue;
+    }
+    if (!data) continue;
+
+    const medias = data.result.medias || [];
+    const audio = medias.find((m) => m.type === 'audio');
+    const video = medias.find((m) => m.type === 'video');
+
+    if (audio && (await verifyMediaUrl(audio.url, YOUTUBE_FETCH_HEADERS))) {
+      // Got a verified working MP3 track. If this source's video link is
+      // dead but an earlier source had a working one, keep the good video.
+      if (video && !(await verifyMediaUrl(video.url, YOUTUBE_FETCH_HEADERS)) && bestVideoOnly) {
+        const goodVideo = (bestVideoOnly.result.medias || []).find((m) => m.type === 'video');
+        if (goodVideo) data.result.medias = [goodVideo, ...medias.filter((m) => m.type !== 'video')];
+      }
+      return data;
+    }
+
+    if (!bestVideoOnly && video && (await verifyMediaUrl(video.url, YOUTUBE_FETCH_HEADERS))) {
+      bestVideoOnly = data;
+    }
+  }
+
+  // Nothing produced a working MP3 anywhere — hand back whatever working
+  // video we found (if any) rather than failing the whole request.
+  return bestVideoOnly;
 }
 
 async function resolveSource(url) {
@@ -56,24 +101,7 @@ async function resolveSource(url) {
   }
 
   if (YOUTUBE_REGEX.test(url)) {
-    // FIX for YouTube MP3: scrape savefrom.net DIRECTLY first. It reliably
-    // returns a real audio-only track alongside video — this is what
-    // actually solves the "no yt mp3 api" problem, since it doesn't depend
-    // on any third-party wrapper API that could die on its own.
-    let data = await P.youtubeSavefromDirect(url);
-    // ab-downloader next (also ships its own audio track for most videos).
-    if (!data) data = await AB.youtube(url);
-    // Last resort: race the older direct-API providers against each other.
-    if (!data) {
-      data = await firstSuccess([
-        () => P.youtubeFaa(url),
-        () => P.youtubeSavefrom(url),
-        () => P.synoxYoutube(url),
-        () => P.synoxAllInOne(url),
-      ]);
-    }
-    if (!data) return null;
-    return ensureYoutubeAudio(data, url);
+    return resolveYoutube(url);
   }
 
   if (INSTAGRAM_REGEX.test(url)) {

@@ -63,7 +63,18 @@ export default async function handler(req) {
   }
 
   try {
-    const upstream = await fetch(src, { headers: { 'User-Agent': 'Mozilla/5.0' } });
+    // googlevideo.com (YouTube's CDN) sometimes rejects a fetch that's
+    // missing a matching Referer/Origin — add those only for that host so
+    // other platforms' CDNs (which can be picky about an unexpected
+    // Referer) aren't affected.
+    const isYoutubeCdn = /(^|\.)googlevideo\.com$/i.test(new URL(src).hostname);
+    const upstreamHeaders = { 'User-Agent': 'Mozilla/5.0' };
+    if (isYoutubeCdn) {
+      upstreamHeaders.Referer = 'https://www.youtube.com/';
+      upstreamHeaders.Origin = 'https://www.youtube.com';
+    }
+
+    const upstream = await fetch(src, { headers: upstreamHeaders });
 
     if (!upstream.ok || !upstream.body) {
       return new Response('Gagal ambil file dari sumber (link mungkin sudah kedaluwarsa).', { status: 502 });
