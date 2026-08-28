@@ -1,11 +1,5 @@
 import axios from 'axios';
 
-// ---------------------------------------------------------------
-// Shared helpers used by both api/downloader.js and api/dl/[token].js
-// ---------------------------------------------------------------
-
-// Per-request timeout for each upstream provider call. Kept short so a dead
-// provider is abandoned quickly instead of stalling the whole response.
 export const PROVIDER_TIMEOUT = 9000;
 
 export function extFromName(name = '') {
@@ -51,11 +45,6 @@ export function formatBytes(bytes) {
   return `${n.toFixed(n < 10 && i > 0 ? 1 : 0)} ${units[i]}`;
 }
 
-// Maps an upstream Content-Type to the extension that actually matches the
-// bytes being served. The provider APIs sometimes report a wrong/generic
-// extension (e.g. "bin" or a stale "mp4" for what's actually an .m4a) which
-// is what causes downloads to land as garbled or mislabeled files on the
-// client. Trusting the real Content-Type instead fixes that at the source.
 const MIME_TO_EXT = {
   'video/mp4': 'mp4',
   'video/webm': 'webm',
@@ -79,10 +68,6 @@ const MIME_TO_EXT = {
   'application/vnd.rar': 'rar',
 };
 
-// Content-Types that mean "this is not the file, it's an error/API payload
-// pretending to be one" — the classic cause of a "video" download that opens
-// as a page of HTML or a JSON error blob. Anything in this set is treated as
-// an upstream failure rather than streamed to the client.
 const NON_FILE_TYPES = ['text/html', 'application/json', 'text/plain', 'text/xml', 'application/xml'];
 
 export function isNonFileResponse(contentType = '') {
@@ -100,17 +85,6 @@ export function makeToken(host, src, ext, type) {
   return `${host}/dl/${payload}.${ext}`;
 }
 
-/**
- * Runs every provider call in `entries` concurrently and resolves as soon as
- * the first one returns a truthy value — instead of trying providers one by
- * one and waiting out each timeout in sequence. If a provider throws or
- * returns null/undefined it's silently discarded, and only if *every*
- * candidate fails does this resolve to null. This is what lets the API
- * "switch to a backup source" in roughly one provider's worth of latency
- * instead of N of them added together.
- *
- * `entries` is an array of zero-arg functions returning a Promise.
- */
 export function firstSuccess(entries) {
   return new Promise((resolve) => {
     if (entries.length === 0) return resolve(null);
@@ -143,15 +117,6 @@ export function httpGet(url, params) {
   return axios.get(url, { params, timeout: PROVIDER_TIMEOUT, headers: { 'User-Agent': 'Mozilla/5.0' } });
 }
 
-// ---------------------------------------------------------------
-// Checks a media URL actually streams before it's ever handed to the user.
-// This is specifically what was silently turning YouTube MP3 downloads into
-// a failed .txt file: the provider APIs happily return a link, but YouTube's
-// own CDN (googlevideo.com) often 403s that same link when a *different*
-// server (our edge function) fetches it a moment later. Catching that here
-// means downloader.js can just try the next source instead of shipping a
-// dead link to the browser.
-// ---------------------------------------------------------------
 const VERIFY_TIMEOUT = 6000;
 
 export async function verifyMediaUrl(url, extraHeaders = {}) {
@@ -166,11 +131,9 @@ export async function verifyMediaUrl(url, extraHeaders = {}) {
     });
     if (res.status < 400 && !isNonFileResponse(res.headers['content-type'] || '')) return true;
   } catch {
-    // fall through to the ranged-GET retry below
+
   }
 
-  // Some CDNs (notably googlevideo) reject HEAD outright but accept a
-  // ranged GET — retry once with a tiny range before giving up entirely.
   try {
     const res = await axios.get(url, {
       timeout: VERIFY_TIMEOUT,
@@ -183,4 +146,16 @@ export async function verifyMediaUrl(url, extraHeaders = {}) {
   } catch {
     return false;
   }
+}
+
+export function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+const RETRY_DELAY = 2500;
+
+export async function verifyMediaUrlPatient(url, extraHeaders = {}) {
+  if (await verifyMediaUrl(url, extraHeaders)) return true;
+  await sleep(RETRY_DELAY);
+  return verifyMediaUrl(url, extraHeaders);
 }

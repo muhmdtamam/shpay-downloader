@@ -1,5 +1,3 @@
-// Deterministic "barcode" made of bars with pseudo-random widths,
-// seeded from a string so it looks stable per render (e.g. a title).
 export default function Barcode({ seed = 'shpayxz', bars = 28 }: { seed?: string; bars?: number }) {
   const widths: number[] = [];
   let h = 0;

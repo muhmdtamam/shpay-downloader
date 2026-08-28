@@ -4,8 +4,7 @@ import {
   iconFor,
   formatBytes,
   makeToken,
-  firstSuccess,
-  verifyMediaUrl,
+  verifyMediaUrlPatient,
 } from './_lib.js';
 import * as P from './_providers.js';
 import * as AB from './_ab.js';
@@ -27,26 +26,9 @@ const BLUESKY_REGEX = /bsky\.app/i;
 const SNAPCHAT_REGEX = /snapchat\.com/i;
 const SOUNDCLOUD_REGEX = /soundcloud\.com/i;
 
-// YouTube's CDN (googlevideo.com) checks this on some links — without it,
-// a perfectly valid link can 403 when fetched from a server instead of a
-// browser tab.
 const YOUTUBE_FETCH_HEADERS = { Referer: 'https://www.youtube.com/', Origin: 'https://www.youtube.com' };
 
-// ---------------------------------------------------------------
-// Source priority: npm ab-downloader FIRST, direct-API providers as
-// fallback ONLY if ab-downloader errors/times out/returns nothing usable.
-// This is what lets a dead upstream inside ab-downloader "fail over" to
-// _providers.js instead of taking the whole request down with it.
-// ---------------------------------------------------------------
-async function abThenApi(abCall, apiCandidates) {
-  const data = await abCall();
-  if (data) return data;
-  return firstSuccess(apiCandidates);
-}
-
-// Tries each candidate in order, returns the first one whose requested
-// media `type` (audio/video) is present AND verified as actually streamable.
-async function pickVerified(candidates, type) {
+async function pickVerified(candidates, type, headers = {}) {
   for (const getSource of candidates) {
     let data;
     try {
@@ -56,22 +38,13 @@ async function pickVerified(candidates, type) {
     }
     if (!data) continue;
     const media = (data.result.medias || []).find((m) => m.type === type);
-    if (media && (await verifyMediaUrl(media.url, YOUTUBE_FETCH_HEADERS))) {
+    if (media && (await verifyMediaUrlPatient(media.url, headers))) {
       return { media, meta: data.result };
     }
   }
   return null;
 }
 
-// ---------------------------------------------------------------
-// YouTube MP3 fix: video and audio are resolved as two INDEPENDENT chains
-// (run in parallel), each with its own priority order, instead of trusting
-// one combined result. rahmad.cloud's dedicated ytmp3/ytmp4 endpoints go
-// first — confirmed working — with savefrom/ab-downloader/etc. as backups.
-// Every candidate is verified (HEAD/ranged-GET, see _lib.js) before it's
-// trusted, so a dead/403 link never reaches the user as a fake MP3 that
-// turns into a failed .txt download.
-// ---------------------------------------------------------------
 async function resolveYoutube(url) {
   const audioCandidates = [
     () => P.rahmadYtmp3(url),
@@ -90,8 +63,8 @@ async function resolveYoutube(url) {
   ];
 
   const [audioResult, videoResult] = await Promise.all([
-    pickVerified(audioCandidates, 'audio'),
-    pickVerified(videoCandidates, 'video'),
+    pickVerified(audioCandidates, 'audio', YOUTUBE_FETCH_HEADERS),
+    pickVerified(videoCandidates, 'video', YOUTUBE_FETCH_HEADERS),
   ]);
 
   if (!audioResult && !videoResult) return null;
@@ -114,10 +87,32 @@ async function resolveYoutube(url) {
   };
 }
 
+async function resolveVerified(sources) {
+  for (const getSource of sources) {
+    let data;
+    try {
+      data = await getSource();
+    } catch {
+      continue;
+    }
+    if (!data) continue;
+
+    const medias = data.result.medias || [];
+    const checked = await Promise.all(
+      medias.map(async (m) => ((await verifyMediaUrlPatient(m.url)) ? m : null))
+    );
+    const verified = checked.filter(Boolean);
+
+    if (verified.length > 0) {
+      return { ...data, result: { ...data.result, medias: verified } };
+    }
+  }
+  return null;
+}
+
 async function resolveSource(url) {
-  // Spotify: ab-downloader first, rahmad.cloud as backup.
   if (SPOTIFY_REGEX.test(url)) {
-    return abThenApi(() => AB.spotify(url), [() => P.rahmadSpotify(url)]);
+    return resolveVerified([() => AB.spotify(url), () => P.rahmadSpotify(url)]);
   }
 
   if (YOUTUBE_REGEX.test(url)) {
@@ -125,60 +120,58 @@ async function resolveSource(url) {
   }
 
   if (INSTAGRAM_REGEX.test(url)) {
-    return abThenApi(() => AB.igdl(url), [() => P.rahmadInstagram(url), () => P.aio(url), () => P.synoxAllInOne(url)]);
+    return resolveVerified([() => AB.igdl(url), () => P.rahmadInstagram(url), () => P.aio(url), () => P.synoxAllInOne(url)]);
   }
 
   if (TIKTOK_REGEX.test(url)) {
-    return abThenApi(() => AB.ttdl(url), [() => P.rahmadTiktok(url), () => P.aio(url), () => P.synoxAllInOne(url)]);
+    return resolveVerified([() => AB.ttdl(url), () => P.rahmadTiktok(url), () => P.aio(url), () => P.synoxAllInOne(url)]);
   }
 
   if (FACEBOOK_REGEX.test(url)) {
-    return abThenApi(() => AB.fbdown(url), [() => P.rahmadFacebook(url), () => P.aio(url), () => P.synoxAllInOne(url)]);
+    return resolveVerified([() => AB.fbdown(url), () => P.rahmadFacebook(url), () => P.aio(url), () => P.synoxAllInOne(url)]);
   }
 
   if (TWITTER_REGEX.test(url)) {
-    return abThenApi(() => AB.twitter(url), [() => P.rahmadTwitter(url), () => P.aio(url), () => P.synoxAllInOne(url)]);
+    return resolveVerified([() => AB.twitter(url), () => P.rahmadTwitter(url), () => P.aio(url), () => P.synoxAllInOne(url)]);
   }
 
   if (PINTEREST_REGEX.test(url)) {
-    return abThenApi(() => AB.pinterest(url), [() => P.rahmadPinterest(url), () => P.aio(url), () => P.synoxAllInOne(url)]);
+    return resolveVerified([() => AB.pinterest(url), () => P.rahmadPinterest(url), () => P.aio(url), () => P.synoxAllInOne(url)]);
   }
 
   if (THREADS_REGEX.test(url)) {
-    return abThenApi(() => AB.threads(url), [() => P.rahmadThreads(url), () => P.aio(url), () => P.synoxAllInOne(url)]);
+    return resolveVerified([() => AB.threads(url), () => P.rahmadThreads(url), () => P.aio(url), () => P.synoxAllInOne(url)]);
   }
 
   if (CAPCUT_REGEX.test(url)) {
-    return abThenApi(() => AB.capcut(url), [() => P.rahmadCapcut(url), () => P.aio(url), () => P.synoxAllInOne(url)]);
+    return resolveVerified([() => AB.capcut(url), () => P.rahmadCapcut(url), () => P.aio(url), () => P.synoxAllInOne(url)]);
   }
 
   if (GDRIVE_REGEX.test(url)) {
-    return abThenApi(() => AB.gdrive(url), [() => P.aio(url), () => P.synoxAllInOne(url)]);
+    return resolveVerified([() => AB.gdrive(url), () => P.aio(url), () => P.synoxAllInOne(url)]);
   }
 
   if (MEDIAFIRE_REGEX.test(url)) {
-    return abThenApi(() => AB.mediafire(url), [() => P.mediafire(url), () => P.aio(url), () => P.synoxAllInOne(url)]);
+    return resolveVerified([() => AB.mediafire(url), () => P.mediafire(url), () => P.aio(url), () => P.synoxAllInOne(url)]);
   }
 
   if (DOUYIN_REGEX.test(url)) {
-    return abThenApi(() => AB.aio(url), [() => P.rahmadDouyin(url), () => P.douyin(url), () => P.aio(url), () => P.synoxAllInOne(url)]);
+    return resolveVerified([() => AB.aio(url), () => P.rahmadDouyin(url), () => P.douyin(url), () => P.aio(url), () => P.synoxAllInOne(url)]);
   }
 
   if (BLUESKY_REGEX.test(url)) {
-    return abThenApi(() => P.rahmadBluesky(url), [() => AB.aio(url), () => P.aio(url)]);
+    return resolveVerified([() => P.rahmadBluesky(url), () => AB.aio(url), () => P.aio(url)]);
   }
 
   if (SNAPCHAT_REGEX.test(url)) {
-    return abThenApi(() => P.rahmadSnapchat(url), [() => AB.aio(url), () => P.aio(url)]);
+    return resolveVerified([() => P.rahmadSnapchat(url), () => AB.aio(url), () => P.aio(url)]);
   }
 
   if (SOUNDCLOUD_REGEX.test(url)) {
-    return abThenApi(() => P.rahmadSoundcloud(url), [() => AB.aio(url), () => P.aio(url)]);
+    return resolveVerified([() => P.rahmadSoundcloud(url), () => AB.aio(url), () => P.aio(url)]);
   }
 
-  // Anything unrecognized: ab-downloader's generic aio() first, then the
-  // existing API aio/synox chain.
-  return abThenApi(() => AB.aio(url), [() => P.aio(url), () => P.synoxAllInOne(url)]);
+  return resolveVerified([() => AB.aio(url), () => P.aio(url), () => P.synoxAllInOne(url)]);
 }
 
 export default async function handler(req, res) {
@@ -191,15 +184,10 @@ export default async function handler(req, res) {
   const host = `https://${req.headers.host}`;
 
   try {
-    // --- TeraBox: distinct response shape (file list), single endpoint,
-    // not covered by ab-downloader ---
     if (TERABOX_REGEX.test(url)) {
       let data = await P.terabox(url);
 
       if (!data) {
-        // rahmad.cloud's terabox endpoint returns the generic medias shape,
-        // not TeraBox's native file-list shape — adapt it so the rest of
-        // this branch (which expects data.result.file) still works.
         const alt = await P.rahmadTerabox(url);
         if (alt) {
           const altMedias = alt.result.medias || [];
@@ -254,14 +242,12 @@ export default async function handler(req, res) {
       });
     }
 
-    // --- Everything else: TikTok, IG, YouTube, X, Facebook, Pinterest,
-    // Threads, CapCut, Gdrive, Spotify, Douyin, MediaFire, dll ---
     const data = await resolveSource(url);
 
     if (!data) {
       return res
         .status(400)
-        .json({ status: false, message: 'Gagal memproses link. Cek lagi link-nya atau coba platform lain.' });
+        .json({ status: false, message: 'Gagal memproses link. Semua sumber gagal ngasih file yang valid — coba lagi sebentar lagi atau cek link-nya.' });
     }
 
     const rawMedias = data.result.medias || data.result.media || [];
@@ -274,8 +260,6 @@ export default async function handler(req, res) {
         extension: ext,
         type,
         size: formatBytes(m.data_size) || null,
-        // token carries the *expected* type/ext; the streamer still verifies
-        // this against the real Content-Type before it ever reaches the user
         url: makeToken(host, m.url, ext, type),
       };
     });
@@ -284,10 +268,6 @@ export default async function handler(req, res) {
     const audios = medias.filter((m) => m.type === 'audio');
     const others = medias.filter((m) => m.type !== 'video' && m.type !== 'audio');
 
-    // Classic post (TikTok/IG reel/Spotify track etc.) -> MP4/MP3 stub UI.
-    // Anything else (photo carousel / documents / mixed) -> file-list UI,
-    // shared with TeraBox. Audio-only (Spotify) counts as classic too, so a
-    // track download gets the same clean single-stub treatment as a video.
     const isClassicVideoPost =
       others.length === 0 && videos.length <= 1 && audios.length <= 1 && videos.length + audios.length >= 1;
 

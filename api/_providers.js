@@ -1,12 +1,6 @@
 import { httpGet, extFromUrl } from './_lib.js';
 import { savefrom as savefromScrape } from '@bochilteam/scraper-savefrom';
 
-// Each provider below does exactly one thing: call one upstream source and
-// return either a normalized `{ status: true, author, result: { title,
-// thumbnail, statistics, medias } }` object, or null if it couldn't produce
-// a usable result. Providers never throw past their own boundary — callers
-// in downloader.js only ever see a value or null.
-
 export async function nexray(path, url) {
   try {
     const { data } = await httpGet(`https://api.nexray.eu.cc/downloader/${path}`, { url });
@@ -20,12 +14,6 @@ export async function terabox(url) {
   return nexray('terabox', url);
 }
 
-// --- api.rahmad.cloud ---
-// Flat response shape (confirmed working, e.g. ytmp3):
-//   { status, creator, title, thumbnail, audio_url }
-// Other endpoints on this host may nest under `result`/`data` or use
-// video_url/download_url/medias instead — this normalizer tries all of
-// those so every endpoint below works off the one function.
 function normalizeRahmad(raw, sourceLabel) {
   if (!raw || raw.status !== true) return null;
   const r = raw.result || raw.data || raw;
@@ -49,8 +37,6 @@ function normalizeRahmad(raw, sourceLabel) {
     });
   }
 
-  // Flat single-field shapes — this is what the confirmed-working ytmp3
-  // endpoint uses.
   if (r.audio_url) medias.push({ url: r.audio_url, extension: 'mp3', quality: '', type: 'audio' });
   if (r.video_url) medias.push({ url: r.video_url, extension: 'mp4', quality: '', type: 'video' });
   if (medias.length === 0 && r.download_url) {
@@ -99,9 +85,6 @@ export const rahmadSpotify = (url) => rahmad('spotify/download', url);
 export const rahmadSoundcloud = (url) => rahmad('soundcloud/download', url);
 export const rahmadTerabox = (url) => rahmad('terabox/download', url);
 
-// --- YouTube MP3 fix: scrape savefrom.net DIRECTLY (@bochilteam/scraper-savefrom) ---
-// Backup source for both video and audio, used if rahmad.cloud's dedicated
-// ytmp3/ytmp4 endpoints don't come through.
 export async function youtubeSavefromDirect(url) {
   try {
     const raw = await savefromScrape(url);
@@ -111,7 +94,6 @@ export async function youtubeSavefromDirect(url) {
     const urlList = Array.isArray(item.url) ? item.url : [];
     const medias = [];
 
-    // Audio/MP3 track — this is the piece that was missing/broken.
     const audioItem =
       urlList.find((u) => /audio/i.test(u.type || '') || /mp3|m4a|aac|opus|ogg/i.test(u.ext || '')) ||
       urlList.find((u) => /mp3|m4a|aac/i.test(u.name || ''));
@@ -124,8 +106,6 @@ export async function youtubeSavefromDirect(url) {
       });
     }
 
-    // Video — prefer the dedicated hd/sd fields savefrom returns, otherwise
-    // fall back to whatever video-typed entry is in the generic url list.
     if (item.hd && item.hd.url) {
       medias.push({ url: item.hd.url, extension: item.hd.format || 'mp4', quality: 'hd', type: 'video' });
     } else if (item.sd && item.sd.url) {
@@ -159,7 +139,6 @@ export async function youtubeSavefromDirect(url) {
   }
 }
 
-// YouTube MP4, fast dedicated endpoint (api-faa.my.id)
 export async function youtubeFaa(url) {
   try {
     const { data } = await httpGet('https://api-faa.my.id/faa/ytmp4', { url });
@@ -186,11 +165,6 @@ export async function youtubeFaa(url) {
   }
 }
 
-// YouTube backup #1: savefrom via siputzx wrapper (used only if the direct
-// scrape above fails). Response has many itags/formats, so we filter down
-// to: direct CDN links only (skip anything that routes through a
-// "converter" page and isn't an actual file), the best progressive mp4
-// (already has audio), and an audio-only track for the MP3 button.
 export async function youtubeSavefrom(url) {
   try {
     const { data } = await httpGet('https://api.siputzx.my.id/api/d/savefrom', { url });
@@ -250,9 +224,6 @@ export async function youtubeSavefrom(url) {
   }
 }
 
-// Flexible normalizer for providers whose successful response shape we've
-// never directly observed (only their error shape is documented) — tries
-// the field names commonly used by this class of downloader API.
 function normalizeFlexible(raw, sourceLabel) {
   if (!raw || raw.status !== true || !raw.result) return null;
   const r = raw.result;
