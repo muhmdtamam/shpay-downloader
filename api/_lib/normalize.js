@@ -2,13 +2,29 @@ import { makeToken } from './token.js';
 
 const IMG_EXT = /\.(jpe?g|png|webp|gif|avif)(\?|$)/i;
 const AUDIO_EXT = /\.(mp3|m4a|aac|wav|ogg|flac)(\?|$)/i;
-const VIDEO_EXT = /\.(mp4|mov|webm|mkv|m3u8)(\?|$)/i;
+const VIDEO_EXT = /\.(mp4|mov|webm|mkv|m3u8|3gp)(\?|$)/i;
+const ARCHIVE_EXT = /\.(zip|rar|7z)(\?|$)/i;
 
-function guessType(key, url) {
-  const k = key.toLowerCase();
-  if (/audio|mp3|music|song/.test(k) || AUDIO_EXT.test(url)) return 'audio';
-  if (/image|photo|picture|slide/.test(k) || IMG_EXT.test(url)) return 'image';
-  if (/video|mp4|hd|sd|watermark|no_wm|nowm/.test(k) || VIDEO_EXT.test(url)) return 'video';
+// `path` is the dotted key chain leading to this value (e.g. "music_info.play"),
+// so scrapers that nest audio under a "music"/"audio" object still classify
+// correctly even though the leaf key itself is generic ("play", "url"...).
+function guessType(path, url) {
+  const p = path.toLowerCase();
+  if (ARCHIVE_EXT.test(url)) return 'archive';
+  if (AUDIO_EXT.test(url)) return 'audio';
+  if (IMG_EXT.test(url)) return 'image';
+  if (VIDEO_EXT.test(url)) return 'video';
+
+  // extension was ambiguous/missing (common for CDN links with no file
+  // extension in the path) — fall back to keyword matching on the key chain
+  if (/music|audio|mp3|song|sound/.test(p)) return 'audio';
+  if (/image|photo|picture|slide|gif/.test(p)) return 'image';
+  if (/zip|rar|archive/.test(p)) return 'archive';
+  if (/video|play|hdplay|wmplay|hd_?no_?watermark|no_?watermark|nowm|no_?wm|mp4|hd|sd|watermark|stream|origin|download|dl$|dl\./.test(p)) return 'video';
+
+  // last resort: a bare "url"/"link" leaf with no other signal — assume it's
+  // the primary downloadable file, since that's what this tool is for
+  if (/^(url|link|src)$/.test(p.split('.').pop())) return 'video';
   return null;
 }
 
@@ -17,38 +33,46 @@ function extFromUrl(url, fallback) {
   return (m ? m[1] : fallback).toLowerCase();
 }
 
-const SKIP_KEYS = new Set(['thumbnail', 'thumb', 'cover', 'avatar', 'icon']);
+const EXT_BY_TYPE = { audio: 'mp3', image: 'jpg', video: 'mp4', archive: 'zip' };
+
+// Keys that only ever hold preview/cover imagery, never the actual
+// downloadable file — matched as a substring anywhere in the key chain so
+// nested variants like "origin_cover" / "ai_dynamic_cover" are also caught.
+const SKIP_PATTERN = /thumb|cover|avatar|icon|poster|preview_?image/i;
 
 // Walks an arbitrary upstream JSON object and pulls out every string that
 // looks like a downloadable file URL, tagging a best-guess type from the
-// surrounding key name / file extension. Upstream "rahmad.cloud"-style APIs
-// don't share one fixed schema across endpoints, so this stays permissive
-// on purpose rather than hard-coding field names per platform.
-function walk(node, keyHint, out, seen) {
+// surrounding key chain / file extension. Upstream "rahmad.cloud"-style APIs
+// don't share one fixed schema across endpoints (TikTok-style scrapers use
+// `play`/`wmplay`/`hdplay`/`music`, others use `video_url`/`audio_url`), so
+// this stays permissive on purpose rather than hard-coding field names.
+function walk(node, path, out, seen) {
   if (node == null) return;
   if (typeof node === 'string') {
     if (!/^https?:\/\//i.test(node)) return;
-    if (SKIP_KEYS.has(keyHint.toLowerCase())) return;
+    if (SKIP_PATTERN.test(path)) return;
     if (seen.has(node)) return;
-    const type = guessType(keyHint, node);
+    const type = guessType(path, node);
     if (!type) return;
     seen.add(node);
-    out.push({ url: node, quality: keyHint, type, extension: extFromUrl(node, type === 'audio' ? 'mp3' : type === 'image' ? 'jpg' : 'mp4') });
+    const leafKey = path.split('.').pop();
+    out.push({ url: node, quality: leafKey, type, extension: extFromUrl(node, EXT_BY_TYPE[type]) });
     return;
   }
   if (Array.isArray(node)) {
-    node.forEach((item, i) => walk(item, keyHint || `item${i}`, out, seen));
+    node.forEach((item, i) => walk(item, path, out, seen));
     return;
   }
+
   if (typeof node === 'object') {
-    for (const [k, v] of Object.entries(node)) walk(v, k, out, seen);
+    for (const [k, v] of Object.entries(node)) walk(v, path ? `${path}.${k}` : k, out, seen);
   }
 }
 
 function findThumbnail(node) {
   if (node == null || typeof node !== 'object') return undefined;
   for (const [k, v] of Object.entries(node)) {
-    if (typeof v === 'string' && /^https?:\/\//i.test(v) && SKIP_KEYS.has(k.toLowerCase())) return v;
+    if (typeof v === 'string' && /^https?:\/\//i.test(v) && SKIP_PATTERN.test(k)) return v;
     if (v && typeof v === 'object') {
       const found = findThumbnail(v);
       if (found) return found;
