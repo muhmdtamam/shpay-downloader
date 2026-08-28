@@ -67,8 +67,18 @@ export default function App() {
       </div>
 
       <footer>
-        <Barcode seed="footer" bars={16} />
-        <span>shpayz download &copy; {new Date().getFullYear()} muhmdtamam</span>
+        <div className="footer-links">
+          <Barcode seed="footer" bars={16} />
+          <span>shpayz download &copy; {new Date().getFullYear()} muhmdtamam</span>
+        </div>
+        <a
+          className="dev-info-link"
+          href="https://me.shzpay.biz.id"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          dev info
+        </a>
       </footer>
 
       <HelpTutorial />

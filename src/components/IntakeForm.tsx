@@ -1,5 +1,4 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
-import PlatformIcons from './PlatformIcons';
 
 const STEPS = ['menghubungi sumber...', 'membaca sinyal media...', 'menyusun manifest...'];
 
@@ -13,7 +12,6 @@ export default function IntakeForm({
   const [url, setUrl] = useState('');
   const [step, setStep] = useState(0);
   const timer = useRef<ReturnType<typeof setInterval>>();
-  const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (loading) {
@@ -39,7 +37,8 @@ export default function IntakeForm({
       const text = await navigator.clipboard.readText();
       if (text) setUrl(text.trim());
     } catch {
-
+      // Clipboard permission denied/unavailable — user can still paste
+      // manually with the keyboard, so this fails silently.
     }
   }
 
@@ -47,16 +46,11 @@ export default function IntakeForm({
     setUrl('');
   }
 
-  function handlePlatformPick() {
-    inputRef.current?.focus();
-  }
-
   return (
     <>
       <form className="intake" onSubmit={handleSubmit}>
         <div className="input-wrap">
           <input
-            ref={inputRef}
             type="text"
             value={url}
             onChange={(e) => setUrl(e.target.value)}
@@ -91,7 +85,6 @@ export default function IntakeForm({
           {loading ? 'Memproses' : 'Proses'}
         </button>
       </form>
-      {!loading && <PlatformIcons onPick={handlePlatformPick} />}
       {loading && (
         <>
           <div className="scan" />

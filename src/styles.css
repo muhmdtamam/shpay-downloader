@@ -1,3 +1,9 @@
+/* ---------------------------------------------------------------
+   shpayxz — "cargo intake" theme
+   A link goes in like a parcel at a counter: logged on a manifest,
+   scanned, stamped, and handed back as a list of items to collect.
+----------------------------------------------------------------*/
+
 :root {
   --paper: #e8e3d4;
   --card: #f2eee2;
@@ -47,6 +53,7 @@ input {
   font: inherit;
 }
 
+/* ---------- barcode wordmark ---------- */
 .barcode {
   display: flex;
   align-items: flex-end;
@@ -82,6 +89,7 @@ input {
   text-align: right;
 }
 
+/* ---------- manifest header strip ---------- */
 .strip {
   width: 100%;
   max-width: 560px;
@@ -96,6 +104,7 @@ input {
   margin-bottom: 22px;
 }
 
+/* ---------- hero ---------- */
 .hero {
   width: 100%;
   max-width: 560px;
@@ -119,6 +128,7 @@ input {
   max-width: 40ch;
 }
 
+/* ---------- the label card ---------- */
 .card {
   width: 100%;
   max-width: 560px;
@@ -205,37 +215,7 @@ form.intake {
   cursor: not-allowed;
 }
 
-.platforms {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 12px;
-}
-.platform-btn {
-  --pf: var(--ink-soft);
-  width: 26px;
-  height: 26px;
-  padding: 0;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: #fbf9f3;
-  color: var(--ink-soft);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: color 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
-}
-.platform-btn svg {
-  width: 15px;
-  height: 15px;
-}
-.platform-btn:hover,
-.platform-btn:focus-visible {
-  color: var(--pf);
-  border-color: var(--pf);
-  transform: translateY(-1px);
-}
-
+/* ---------- scan strip (loading state) ---------- */
 .scan {
   margin-top: 16px;
   overflow: hidden;
@@ -278,6 +258,7 @@ form.intake {
   text-align: center;
 }
 
+/* ---------- result: manifest lines ---------- */
 .result {
   margin-top: 18px;
   position: relative;
@@ -373,6 +354,7 @@ a.manifest-line:hover .action {
   text-decoration: underline;
 }
 
+/* classic video/audio pickup: two ticket stubs instead of grid cards */
 .pickup {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -445,6 +427,7 @@ a.stub.audio .label {
   color: var(--red);
 }
 
+/* ---------- stamp: signature element ---------- */
 .stamp {
   position: absolute;
   top: 6px;
@@ -467,6 +450,7 @@ a.stub.audio .label {
   }
 }
 
+/* ---------- error ---------- */
 .error {
   margin-top: 16px;
   padding: 10px 12px;
@@ -476,6 +460,7 @@ a.stub.audio .label {
   font-size: 12px;
 }
 
+/* ---------- footer ---------- */
 footer {
   margin-top: 30px;
   width: 100%;
@@ -486,94 +471,136 @@ footer {
   font-size: 10px;
   letter-spacing: 0.06em;
   color: var(--ink-soft);
+  gap: 10px;
+  flex-wrap: wrap;
 }
 
+.footer-links {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.dev-info-link {
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  padding: 3px 8px;
+  color: var(--ink-soft);
+  text-decoration: none;
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  transition: color 0.15s, border-color 0.15s;
+}
+.dev-info-link:hover {
+  color: var(--blue);
+  border-color: var(--blue);
+}
+
+/* ---------- help / tutorial ---------- */
 .help-fab {
   position: fixed;
-  left: 16px;
-  bottom: 16px;
+  right: 20px;
+  bottom: 20px;
   width: 44px;
   height: 44px;
   border-radius: 50%;
-  border: 1.5px solid var(--ink);
+  border: 1px solid var(--line-strong);
   background: var(--card);
   color: var(--ink);
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.18);
-  z-index: 40;
-  animation: help-float 2.6s ease-in-out infinite;
-}
-.help-fab svg {
-  width: 22px;
-  height: 22px;
+  box-shadow: 0 2px 8px rgba(33, 31, 26, 0.18);
+  z-index: 50;
+  transition: transform 0.15s, box-shadow 0.15s, border-color 0.15s;
 }
 .help-fab:hover {
-  color: var(--blue);
+  transform: translateY(-2px);
   border-color: var(--blue);
+  box-shadow: 0 4px 12px rgba(33, 31, 26, 0.22);
 }
-@keyframes help-float {
-  0%,
-  100% {
-    transform: translateY(0);
-  }
-  50% {
-    transform: translateY(-5px);
-  }
+.help-fab svg {
+  width: 20px;
+  height: 20px;
 }
 
 .help-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(33, 31, 26, 0.55);
+  background: rgba(33, 31, 26, 0.45);
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: center;
-  padding: 16px;
-  z-index: 50;
+  padding: 20px;
+  z-index: 60;
 }
+
 .help-modal {
   width: 100%;
-  max-width: 420px;
+  max-width: 360px;
   background: var(--card);
-  border: 1.5px dashed var(--line-strong);
+  border: 1px solid var(--line-strong);
   border-radius: var(--radius);
-  padding: 18px;
+  box-shadow: 0 8px 28px rgba(33, 31, 26, 0.3);
+  padding: 16px 18px 18px;
 }
+
 .help-modal-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  margin-bottom: 12px;
   font-family: 'Space Grotesk', sans-serif;
   font-weight: 700;
-  font-size: 14px;
-  margin-bottom: 14px;
-  padding-bottom: 10px;
-  border-bottom: 1px dashed var(--line-strong);
-}
-.help-close {
-  border: none;
-  background: transparent;
-  color: var(--ink-soft);
-  font-size: 20px;
-  line-height: 1;
-  width: 24px;
-  height: 24px;
-}
-.help-close:hover {
+  font-size: 12.5px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
   color: var(--ink);
 }
+
+.help-close {
+  background: none;
+  border: none;
+  font-size: 18px;
+  line-height: 1;
+  color: var(--ink-soft);
+  padding: 0 2px;
+}
+.help-close:hover {
+  color: var(--red);
+}
+
 .help-steps {
+  list-style: none;
+  counter-reset: step;
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding-left: 20px;
-  font-size: 13px;
-  line-height: 1.4;
 }
 .help-steps li {
-  padding-left: 4px;
+  counter-increment: step;
+  position: relative;
+  padding-left: 28px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--ink);
+}
+.help-steps li::before {
+  content: counter(step);
+  position: absolute;
+  left: 0;
+  top: -1px;
+  width: 19px;
+  height: 19px;
+  border: 1px solid var(--blue);
+  color: var(--blue);
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: 'Space Grotesk', sans-serif;
+  font-size: 10.5px;
+  font-weight: 700;
 }
 
 @media (prefers-reduced-motion: reduce) {

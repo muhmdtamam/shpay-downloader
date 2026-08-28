@@ -1,10 +1,9 @@
 import { useState } from 'react';
 
 const STEPS = [
-  'Choose the downloader service you want',
-  'Paste the link',
-  'Click Process',
-  'Once conversion is done, download your media',
+  'Paste your link',
+  'Click Process and wait',
+  'Once converted, your media is ready to download',
 ];
 
 export default function HelpTutorial() {
