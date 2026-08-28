@@ -112,7 +112,7 @@ async function resolveVerified(sources) {
 
 async function resolveSource(url) {
   if (SPOTIFY_REGEX.test(url)) {
-    return resolveVerified([() => AB.spotify(url), () => P.rahmadSpotify(url)]);
+    return resolveVerified([() => P.rahmadSpotify(url), () => AB.spotify(url)]);
   }
 
   if (YOUTUBE_REGEX.test(url)) {
@@ -120,31 +120,31 @@ async function resolveSource(url) {
   }
 
   if (INSTAGRAM_REGEX.test(url)) {
-    return resolveVerified([() => AB.igdl(url), () => P.rahmadInstagram(url), () => P.aio(url), () => P.synoxAllInOne(url)]);
+    return resolveVerified([() => P.rahmadInstagram(url), () => AB.igdl(url), () => P.aio(url), () => P.synoxAllInOne(url)]);
   }
 
   if (TIKTOK_REGEX.test(url)) {
-    return resolveVerified([() => AB.ttdl(url), () => P.rahmadTiktok(url), () => P.aio(url), () => P.synoxAllInOne(url)]);
+    return resolveVerified([() => P.rahmadTiktok(url), () => AB.ttdl(url), () => P.aio(url), () => P.synoxAllInOne(url)]);
   }
 
   if (FACEBOOK_REGEX.test(url)) {
-    return resolveVerified([() => AB.fbdown(url), () => P.rahmadFacebook(url), () => P.aio(url), () => P.synoxAllInOne(url)]);
+    return resolveVerified([() => P.rahmadFacebook(url), () => AB.fbdown(url), () => P.aio(url), () => P.synoxAllInOne(url)]);
   }
 
   if (TWITTER_REGEX.test(url)) {
-    return resolveVerified([() => AB.twitter(url), () => P.rahmadTwitter(url), () => P.aio(url), () => P.synoxAllInOne(url)]);
+    return resolveVerified([() => P.rahmadTwitter(url), () => AB.twitter(url), () => P.aio(url), () => P.synoxAllInOne(url)]);
   }
 
   if (PINTEREST_REGEX.test(url)) {
-    return resolveVerified([() => AB.pinterest(url), () => P.rahmadPinterest(url), () => P.aio(url), () => P.synoxAllInOne(url)]);
+    return resolveVerified([() => P.rahmadPinterest(url), () => AB.pinterest(url), () => P.aio(url), () => P.synoxAllInOne(url)]);
   }
 
   if (THREADS_REGEX.test(url)) {
-    return resolveVerified([() => AB.threads(url), () => P.rahmadThreads(url), () => P.aio(url), () => P.synoxAllInOne(url)]);
+    return resolveVerified([() => P.rahmadThreads(url), () => AB.threads(url), () => P.aio(url), () => P.synoxAllInOne(url)]);
   }
 
   if (CAPCUT_REGEX.test(url)) {
-    return resolveVerified([() => AB.capcut(url), () => P.rahmadCapcut(url), () => P.aio(url), () => P.synoxAllInOne(url)]);
+    return resolveVerified([() => P.rahmadCapcut(url), () => AB.capcut(url), () => P.aio(url), () => P.synoxAllInOne(url)]);
   }
 
   if (GDRIVE_REGEX.test(url)) {
@@ -152,11 +152,11 @@ async function resolveSource(url) {
   }
 
   if (MEDIAFIRE_REGEX.test(url)) {
-    return resolveVerified([() => AB.mediafire(url), () => P.mediafire(url), () => P.aio(url), () => P.synoxAllInOne(url)]);
+    return resolveVerified([() => P.mediafire(url), () => AB.mediafire(url), () => P.aio(url), () => P.synoxAllInOne(url)]);
   }
 
   if (DOUYIN_REGEX.test(url)) {
-    return resolveVerified([() => AB.aio(url), () => P.rahmadDouyin(url), () => P.douyin(url), () => P.aio(url), () => P.synoxAllInOne(url)]);
+    return resolveVerified([() => P.rahmadDouyin(url), () => P.douyin(url), () => AB.aio(url), () => P.aio(url), () => P.synoxAllInOne(url)]);
   }
 
   if (BLUESKY_REGEX.test(url)) {
