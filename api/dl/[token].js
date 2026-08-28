@@ -85,15 +85,19 @@ export default async function handler(req) {
   }
 
   try {
-    // googlevideo.com (YouTube's CDN) sometimes rejects a fetch that's
-    // missing a matching Referer/Origin — add those only for that host so
-    // other platforms' CDNs (which can be picky about an unexpected
+    // Some CDNs reject a fetch that doesn't look like it came from the
+    // platform's own site — add a matching Referer only for the hosts known
+    // to care, so other platforms (which can be picky about an unexpected
     // Referer) aren't affected.
-    const isYoutubeCdn = /(^|\.)googlevideo\.com$/i.test(new URL(src).hostname);
+    const hostname = new URL(src).hostname;
+    const isYoutubeCdn = /(^|\.)googlevideo\.com$/i.test(hostname);
+    const isTiktokCdn = /tiktok|ibyteimg|musical|muscdn|byteoversea/i.test(hostname);
     const upstreamHeaders = { 'User-Agent': 'Mozilla/5.0' };
     if (isYoutubeCdn) {
       upstreamHeaders.Referer = 'https://www.youtube.com/';
       upstreamHeaders.Origin = 'https://www.youtube.com';
+    } else if (isTiktokCdn) {
+      upstreamHeaders.Referer = 'https://www.tiktok.com/';
     }
 
     const upstream = await fetch(src, { headers: upstreamHeaders });

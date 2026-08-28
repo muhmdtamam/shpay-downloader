@@ -32,6 +32,12 @@ const SOUNDCLOUD_REGEX = /soundcloud\.com/i;
 // browser tab.
 const YOUTUBE_FETCH_HEADERS = { Referer: 'https://www.youtube.com/', Origin: 'https://www.youtube.com' };
 
+// TikTok's CDN (muscdn/tiktokcdn/ibyteimg) is picky about a fetch showing up
+// with no Referer the way YouTube's is — used both when verifying a link and
+// when actually streaming it, so a "verified" link and the real download hit
+// the CDN the same way instead of getting treated differently.
+const TIKTOK_FETCH_HEADERS = { Referer: 'https://www.tiktok.com/' };
+
 // ---------------------------------------------------------------
 // Source priority: npm ab-downloader FIRST, direct-API providers as
 // fallback ONLY if ab-downloader errors/times out/returns nothing usable.
@@ -165,12 +171,16 @@ async function resolveSource(url) {
   }
 
   if (TIKTOK_REGEX.test(url)) {
-    // TikTok specifically skips ab-downloader (per repeated failures on
-    // photo/slideshow posts and audio-only pulls) and goes straight through
-    // the direct-API chain: nexray's dedicated tiktok endpoint, then
-    // api-faa, then rahmad.cloud — each candidate's media links are
-    // verified before being accepted (see resolveVerified above).
-    return resolveVerified([() => P.tiktokNexray(url), () => P.faaTiktok(url), () => P.rahmadTiktok(url)]);
+    // Order: ab-downloader first, then rahmad.cloud, then nexray, then
+    // api-faa — each candidate's media is verified (with a TikTok Referer
+    // header, since that CDN can 403 a plain server fetch) before being
+    // accepted; a candidate that fails verification is discarded and the
+    // next one is tried automatically.
+    return abThenApi(
+      () => AB.ttdl(url),
+      [() => P.rahmadTiktok(url), () => P.tiktokNexray(url), () => P.faaTiktok(url)],
+      TIKTOK_FETCH_HEADERS
+    );
   }
 
   if (FACEBOOK_REGEX.test(url)) {
