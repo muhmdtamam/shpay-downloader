@@ -113,6 +113,70 @@ function firstNumber(node, keys) {
   return undefined;
 }
 
+function fmtBytes(n) {
+  if (typeof n !== 'number' || !n) return null;
+  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  if (n >= 1024) return `${(n / 1024).toFixed(0)} KB`;
+  return `${n} B`;
+}
+
+export function toTikTokResult(raw) {
+  const r = (raw && raw.result) || {};
+  const medias = [];
+
+  if (r.type === 'image') {
+    const photos = Array.isArray(r.data) ? r.data : r.data ? [r.data] : [];
+    photos.forEach((url, i) => {
+      if (typeof url !== 'string') return;
+      medias.push({
+        url: `/dl/${makeToken(url, `foto-${i + 1}.jpg`)}`,
+        extension: 'jpg',
+        quality: `Foto ${i + 1}`,
+        type: 'image',
+        size: null,
+      });
+    });
+  } else {
+    const alt = r.alternatives || {};
+    const hd = alt.hd || (typeof r.data === 'string' ? r.data : undefined);
+    const sd = alt.sd;
+    const wm = alt.wm;
+    if (hd) {
+      medias.push({ url: `/dl/${makeToken(hd, 'video-hd.mp4')}`, extension: 'mp4', quality: 'hd_no_watermark', type: 'video', size: fmtBytes(r.size?.nowm_hd) });
+    }
+    if (sd && sd !== hd) {
+      medias.push({ url: `/dl/${makeToken(sd, 'video-sd.mp4')}`, extension: 'mp4', quality: 'no_watermark', type: 'video', size: fmtBytes(r.size?.nowm) });
+    }
+    if (wm && wm !== hd && wm !== sd) {
+      medias.push({ url: `/dl/${makeToken(wm, 'video-watermark.mp4')}`, extension: 'mp4', quality: 'watermark', type: 'video', size: fmtBytes(r.size?.wm) });
+    }
+  }
+
+  if (r.music_info && typeof r.music_info.url === 'string') {
+    medias.push({
+      url: `/dl/${makeToken(r.music_info.url, 'sound.mp3')}`,
+      extension: 'mp3',
+      quality: r.music_info.title || 'audio',
+      type: 'audio',
+      size: null,
+    });
+  }
+
+  return {
+    title: r.title,
+    thumbnail: r.cover,
+    statistics: r.stats
+      ? {
+          play_count: r.stats.views,
+          digg_count: r.stats.likes,
+          comment_count: r.stats.comment,
+          share_count: r.stats.share,
+        }
+      : undefined,
+    medias,
+  };
+}
+
 export function toManifestResult(raw) {
   const data = raw && typeof raw === 'object' ? raw.result || raw.data || raw : {};
   const list = data.list || data.files || data.items || (Array.isArray(data) ? data : []);

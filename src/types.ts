@@ -20,10 +20,10 @@ export interface SocialResult {
   title?: string;
   thumbnail?: string;
   statistics?: {
-    play_count?: number;
-    digg_count?: number;
-    comment_count?: number;
-    share_count?: number;
+    play_count?: number | string;
+    digg_count?: number | string;
+    comment_count?: number | string;
+    share_count?: number | string;
   };
   medias: MediaItem[];
 }

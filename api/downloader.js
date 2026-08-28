@@ -1,11 +1,31 @@
 import axios from 'axios';
 import { detectPlatform } from './_lib/platforms.js';
-import { toSocialResult, toManifestResult } from './_lib/normalize.js';
+import { toSocialResult, toManifestResult, toTikTokResult } from './_lib/normalize.js';
 import { makeToken } from './_lib/token.js';
 
 const API_BASE = process.env.API_BASE_URL || 'https://api.rahmad.cloud/api';
+const TIKTOK_API_URL = process.env.TIKTOK_API_URL || 'https://api-faa.my.id/faa/tiktok';
 
 const client = axios.create({ timeout: 20000 });
+
+async function callTikTok(url) {
+  const { data } = await client.get(TIKTOK_API_URL, { params: { url } });
+  return data;
+}
+
+async function resolveShortLink(url) {
+  try {
+    const res = await client.get(url, {
+      maxRedirects: 5,
+      headers: { 'User-Agent': 'Mozilla/5.0' },
+      validateStatus: () => true,
+    });
+    const resolved = res.request?.res?.responseUrl;
+    return typeof resolved === 'string' && resolved ? resolved : url;
+  } catch {
+    return url;
+  }
+}
 
 function fail(res, status, message) {
   res.status(status).json({ status: false, message });
@@ -52,6 +72,29 @@ export default async function handler(req, res) {
       });
     }
 
+    if (platform.kind === 'tiktok') {
+      const raw = await callTikTok(link);
+      if (debug) return res.status(200).json({ platform: platform.name, raw });
+
+      if (!raw || raw.status === false) {
+        return fail(res, 502, raw?.message || 'Gagal memproses tautan TikTok.');
+      }
+
+      const result = toTikTokResult(raw);
+      if (result.medias.length === 0) {
+        return fail(res, 502, 'Tidak ada file yang terdeteksi dari TikTok.');
+      }
+
+      const author = raw.result?.author?.nickname || raw.result?.author?.username || raw.creator;
+
+      return res.status(200).json({
+        status: true,
+        kind: 'social',
+        author,
+        result,
+      });
+    }
+
     if (platform.kind === 'yt') {
       const [videoRes, audioRes] = await Promise.allSettled([
         callEndpoint('ytmp4', link, false),
@@ -86,16 +129,27 @@ export default async function handler(req, res) {
       });
     }
 
-    const raw = await callEndpoint(platform.endpoint, link, platform.noDownloadSuffix);
-    if (debug) return res.status(200).json({ platform: platform.name, raw });
+    let targetLink = link;
+    if (platform.name === 'Pinterest' && /(^|\.)pin\.it$/i.test(new URL(link).hostname)) {
+      targetLink = await resolveShortLink(link);
+    }
 
-    if (!raw || raw.status === false) {
+    const raw = await callEndpoint(platform.endpoint, targetLink, platform.noDownloadSuffix);
+    if (debug) return res.status(200).json({ platform: platform.name, link, targetLink, raw });
+
+    if (!raw || raw.status === false || raw.success === false) {
       return fail(res, 502, raw?.message || `Gagal memproses tautan ${platform.name}.`);
     }
 
     const result = toSocialResult(raw);
     if (result.medias.length === 0) {
-
+      if (platform.name === 'Pinterest') {
+        return fail(
+          res,
+          502,
+          'Pin ini tidak punya gambar/video yang bisa diambil — kemungkinan sudah dihapus, bersifat privat, atau berupa story/idea pin. Coba pakai link pinterest.com penuh (bukan pin.it) kalau masih gagal.'
+        );
+      }
       const keys = raw && typeof raw === 'object' ? Object.keys(raw.result || raw.data || raw).join(', ') : '(none)';
       return fail(res, 502, `Tidak ada file yang terdeteksi dari ${platform.name}. Field upstream: ${keys}`);
     }

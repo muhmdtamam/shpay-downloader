@@ -1,8 +1,9 @@
 import { ApiSuccess, isManifestResult, MediaItem } from '../types';
 import Stamp from './Stamp';
 
-function fmtNum(n?: number) {
-  if (n === undefined || n === null) return '-';
+function fmtNum(n?: number | string) {
+  if (n === undefined || n === null || n === '') return '-';
+  if (typeof n === 'string') return n;
   return new Intl.NumberFormat('id-ID', { notation: 'compact' }).format(n);
 }
 
@@ -48,6 +49,7 @@ export default function ResultManifest({ data }: { data: ApiSuccess }) {
     videos.find((m) => m.quality === 'no_watermark') ||
     videos[0];
   const bestAudio = medias.find((m) => m.type === 'audio');
+  const photos = medias.filter((m) => m.type === 'image');
   const stubCount = [bestVideo, bestAudio].filter(Boolean).length;
 
   return (
@@ -67,22 +69,34 @@ export default function ResultManifest({ data }: { data: ApiSuccess }) {
           <span>bagikan {fmtNum(stats.share_count)}</span>
         </div>
       )}
-      <div className={`pickup ${stubCount < 2 ? 'single' : ''}`}>
-        {bestVideo && (
-          <a className="stub video" href={bestVideo.url} download>
-            <span className="kind">stub · video</span>
-            <span className="label">MP4</span>
-            <span className="sub">{bestVideo.quality ? bestVideo.quality.replace(/_/g, ' ') : 'video'}</span>
-          </a>
-        )}
-        {bestAudio && (
-          <a className="stub audio" href={bestAudio.url} download>
-            <span className="kind">stub · audio</span>
-            <span className="label">MP3</span>
-            <span className="sub">audio</span>
-          </a>
-        )}
-      </div>
+      {(bestVideo || bestAudio) && (
+        <div className={`pickup ${stubCount < 2 ? 'single' : ''}`}>
+          {bestVideo && (
+            <a className="stub video" href={bestVideo.url} download>
+              <span className="kind">stub · video</span>
+              <span className="label">MP4</span>
+              <span className="sub">{bestVideo.quality ? bestVideo.quality.replace(/_/g, ' ') : 'video'}</span>
+            </a>
+          )}
+          {bestAudio && (
+            <a className="stub audio" href={bestAudio.url} download>
+              <span className="kind">stub · audio</span>
+              <span className="label">MP3</span>
+              <span className="sub">audio</span>
+            </a>
+          )}
+        </div>
+      )}
+      {photos.length > 0 && (
+        <div className="photo-grid">
+          {photos.map((p, i) => (
+            <a className="photo-item" href={p.url} download key={i}>
+              <img src={p.url} alt={p.quality || `foto ${i + 1}`} loading="lazy" />
+              <span className="photo-label">{p.quality || `foto ${i + 1}`}</span>
+            </a>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

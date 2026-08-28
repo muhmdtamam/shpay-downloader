@@ -2,7 +2,7 @@
 
 const RULES = [
   { name: 'YouTube', test: /(^|\.)youtube\.com$|(^|\.)youtu\.be$|(^|\.)music\.youtube\.com$/i, kind: 'yt' },
-  { name: 'TikTok', test: /(^|\.)tiktok\.com$/i, endpoint: 'tiktok' },
+  { name: 'TikTok', test: /(^|\.)tiktok\.com$/i, kind: 'tiktok' },
   { name: 'Douyin', test: /(^|\.)douyin\.com$/i, endpoint: 'douyin' },
   { name: 'Instagram', test: /(^|\.)instagram\.com$|(^|\.)instagr\.am$/i, endpoint: 'instagram', noDownloadSuffix: true },
   { name: 'Facebook', test: /(^|\.)facebook\.com$|(^|\.)fb\.watch$|(^|\.)fb\.com$/i, endpoint: 'facebook' },
