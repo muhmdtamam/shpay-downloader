@@ -1,7 +1,14 @@
 // Edge Function: streams the file straight through without buffering, so
 // large files (long videos, big archives, etc.) aren't cut off the way they
 // would be on a regular Node/Serverless Function (~4.5MB body limit).
-export const config = { runtime: 'edge' };
+//
+// Pinned to the same region as api/downloader.js (see vercel.json) so the
+// IP that verifies a media link at "Proses" time and the IP that actually
+// streams it at click time are in the same network range. TikTok's CDN in
+// particular is known to block/rate-limit cloud IP ranges more aggressively
+// than most, so without this a link can check out fine from one Vercel PoP
+// and get rejected moments later from a different one.
+export const config = { runtime: 'edge', regions: ['sin1'] };
 
 // Duplicated here (not imported) because this file runs on the Edge runtime,
 // which can't share the Node-only api/_lib.js module.
