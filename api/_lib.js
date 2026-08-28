@@ -164,34 +164,48 @@ export function httpGet(url, params) {
 const VERIFY_TIMEOUT = 6000;
 
 export async function verifyMediaUrl(url, extraHeaders = {}) {
-  const headers = { 'User-Agent': 'Mozilla/5.0', ...extraHeaders };
+  const hasExtra = Object.keys(extraHeaders).length > 0;
+  // Try the plain request first, then — only if that fails — retry with the
+  // platform-specific headers (e.g. a Referer). Order matters: some CDNs
+  // reject a request that carries an unexpected Referer just as readily as
+  // one that's missing a required one, so guessing wrong in either
+  // direction can turn a working link into a false "dead" result. Trying
+  // both means neither guess can make things worse than checking with no
+  // extra headers at all.
+  const variants = hasExtra ? [{}, extraHeaders] : [{}];
 
-  try {
-    const res = await axios.head(url, {
-      timeout: VERIFY_TIMEOUT,
-      maxRedirects: 5,
-      validateStatus: () => true,
-      headers,
-    });
-    if (res.status < 400 && !isNonFileResponse(res.headers['content-type'] || '')) return true;
-  } catch {
-    // fall through to the ranged-GET retry below
+  for (const extra of variants) {
+    const headers = { 'User-Agent': 'Mozilla/5.0', ...extra };
+
+    try {
+      const res = await axios.head(url, {
+        timeout: VERIFY_TIMEOUT,
+        maxRedirects: 5,
+        validateStatus: () => true,
+        headers,
+      });
+      if (res.status < 400 && !isNonFileResponse(res.headers['content-type'] || '')) return true;
+    } catch {
+      // fall through to the ranged-GET retry below
+    }
+
+    // Some CDNs (notably googlevideo) reject HEAD outright but accept a
+    // ranged GET — retry once with a tiny range before giving up entirely.
+    try {
+      const res = await axios.get(url, {
+        timeout: VERIFY_TIMEOUT,
+        maxRedirects: 5,
+        validateStatus: () => true,
+        responseType: 'arraybuffer',
+        headers: { ...headers, Range: 'bytes=0-2048' },
+      });
+      if (res.status < 400 && !isNonFileResponse(res.headers['content-type'] || '')) return true;
+    } catch {
+      // try the next header variant, if any
+    }
   }
 
-  // Some CDNs (notably googlevideo) reject HEAD outright but accept a
-  // ranged GET — retry once with a tiny range before giving up entirely.
-  try {
-    const res = await axios.get(url, {
-      timeout: VERIFY_TIMEOUT,
-      maxRedirects: 5,
-      validateStatus: () => true,
-      responseType: 'arraybuffer',
-      headers: { ...headers, Range: 'bytes=0-2048' },
-    });
-    return res.status < 400 && !isNonFileResponse(res.headers['content-type'] || '');
-  } catch {
-    return false;
-  }
+  return false;
 }
 
 // ---------------------------------------------------------------

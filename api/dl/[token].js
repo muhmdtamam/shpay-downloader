@@ -93,23 +93,40 @@ export default async function handler(req) {
 
   try {
     // Some CDNs reject a fetch that doesn't look like it came from the
-    // platform's own site — add a matching Referer only for the hosts known
-    // to care, so other platforms (which can be picky about an unexpected
-    // Referer) aren't affected.
+    // platform's own site; others reject one that carries an unexpected
+    // Referer just as readily. Rather than guess and commit, try the plain
+    // request first and only retry with the platform-specific header if
+    // that fails — so a wrong guess about what a given CDN wants can never
+    // make a working link fail.
     const hostname = new URL(src).hostname;
     const isYoutubeCdn = /(^|\.)googlevideo\.com$/i.test(hostname);
     const isTiktokCdn = /tiktok|ibyteimg|musical|muscdn|byteoversea/i.test(hostname);
-    const upstreamHeaders = { 'User-Agent': 'Mozilla/5.0' };
+
+    const headerVariants = [{ 'User-Agent': 'Mozilla/5.0' }];
     if (isYoutubeCdn) {
-      upstreamHeaders.Referer = 'https://www.youtube.com/';
-      upstreamHeaders.Origin = 'https://www.youtube.com';
+      headerVariants.push({
+        'User-Agent': 'Mozilla/5.0',
+        Referer: 'https://www.youtube.com/',
+        Origin: 'https://www.youtube.com',
+      });
     } else if (isTiktokCdn) {
-      upstreamHeaders.Referer = 'https://www.tiktok.com/';
+      headerVariants.push({ 'User-Agent': 'Mozilla/5.0', Referer: 'https://www.tiktok.com/' });
     }
 
-    const upstream = await fetch(src, { headers: upstreamHeaders });
+    let upstream = null;
+    for (const upstreamHeaders of headerVariants) {
+      try {
+        const attempt = await fetch(src, { headers: upstreamHeaders });
+        if (attempt.ok && attempt.body) {
+          upstream = attempt;
+          break;
+        }
+      } catch {
+        // try the next header variant, if any
+      }
+    }
 
-    if (!upstream.ok || !upstream.body) {
+    if (!upstream) {
       return errorResponse('Gagal ambil file dari sumber (link mungkin sudah kedaluwarsa).', 502);
     }
 
