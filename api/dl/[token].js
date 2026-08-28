@@ -1,10 +1,6 @@
 import axios from 'axios';
 import { readToken } from '../_lib/token.js';
 
-// Serves /dl/:token (rewritten from the root by vercel.json). Streams the
-// real upstream file through our own domain instead of redirecting to it,
-// so the address the user actually downloads from is ours
-// (e.g. alt.shzpay.biz.id / shpayxz.vercel.app) rather than the source API.
 export default async function handler(req, res) {
   const { token } = req.query;
   const decoded = readToken(Array.isArray(token) ? token[0] : token);

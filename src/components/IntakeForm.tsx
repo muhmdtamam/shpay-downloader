@@ -37,8 +37,7 @@ export default function IntakeForm({
       const text = await navigator.clipboard.readText();
       if (text) setUrl(text.trim());
     } catch {
-      // Clipboard permission denied/unavailable — user can still paste
-      // manually with the keyboard, so this fails silently.
+
     }
   }
 

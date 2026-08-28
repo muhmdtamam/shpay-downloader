@@ -5,9 +5,6 @@ const AUDIO_EXT = /\.(mp3|m4a|aac|wav|ogg|flac)(\?|$)/i;
 const VIDEO_EXT = /\.(mp4|mov|webm|mkv|m3u8|3gp)(\?|$)/i;
 const ARCHIVE_EXT = /\.(zip|rar|7z)(\?|$)/i;
 
-// `path` is the dotted key chain leading to this value (e.g. "music_info.play"),
-// so scrapers that nest audio under a "music"/"audio" object still classify
-// correctly even though the leaf key itself is generic ("play", "url"...).
 function guessType(path, url) {
   const p = path.toLowerCase();
   if (ARCHIVE_EXT.test(url)) return 'archive';
@@ -15,15 +12,11 @@ function guessType(path, url) {
   if (IMG_EXT.test(url)) return 'image';
   if (VIDEO_EXT.test(url)) return 'video';
 
-  // extension was ambiguous/missing (common for CDN links with no file
-  // extension in the path) — fall back to keyword matching on the key chain
   if (/music|audio|mp3|song|sound/.test(p)) return 'audio';
   if (/image|photo|picture|slide|gif/.test(p)) return 'image';
   if (/zip|rar|archive/.test(p)) return 'archive';
   if (/video|play|hdplay|wmplay|hd_?no_?watermark|no_?watermark|nowm|no_?wm|mp4|hd|sd|watermark|stream|origin|download|dl$|dl\./.test(p)) return 'video';
 
-  // last resort: a bare "url"/"link" leaf with no other signal — assume it's
-  // the primary downloadable file, since that's what this tool is for
   if (/^(url|link|src)$/.test(p.split('.').pop())) return 'video';
   return null;
 }
@@ -35,17 +28,8 @@ function extFromUrl(url, fallback) {
 
 const EXT_BY_TYPE = { audio: 'mp3', image: 'jpg', video: 'mp4', archive: 'zip' };
 
-// Keys that only ever hold preview/cover imagery, never the actual
-// downloadable file — matched as a substring anywhere in the key chain so
-// nested variants like "origin_cover" / "ai_dynamic_cover" are also caught.
 const SKIP_PATTERN = /thumb|cover|avatar|icon|poster|preview_?image/i;
 
-// Walks an arbitrary upstream JSON object and pulls out every string that
-// looks like a downloadable file URL, tagging a best-guess type from the
-// surrounding key chain / file extension. Upstream "rahmad.cloud"-style APIs
-// don't share one fixed schema across endpoints (TikTok-style scrapers use
-// `play`/`wmplay`/`hdplay`/`music`, others use `video_url`/`audio_url`), so
-// this stays permissive on purpose rather than hard-coding field names.
 function walk(node, path, out, seen) {
   if (node == null) return;
   if (typeof node === 'string') {
@@ -95,9 +79,6 @@ function firstString(node, keys) {
   return undefined;
 }
 
-// Turns a raw upstream response into the frontend's `SocialResult` shape,
-// proxying every media URL through /dl/:token so the address the user sees
-// (and clicks "download" on) stays on our own domain.
 export function toSocialResult(raw) {
   const data = raw && typeof raw === 'object' ? raw.result || raw.data || raw : {};
   const rawMedias = [];
@@ -132,8 +113,6 @@ function firstNumber(node, keys) {
   return undefined;
 }
 
-// Turns a raw Terabox-style listing into the frontend's `ManifestResult`
-// shape (folders + files, each file proxied through /dl/:token).
 export function toManifestResult(raw) {
   const data = raw && typeof raw === 'object' ? raw.result || raw.data || raw : {};
   const list = data.list || data.files || data.items || (Array.isArray(data) ? data : []);

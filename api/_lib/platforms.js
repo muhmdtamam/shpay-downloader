@@ -1,8 +1,4 @@
-// Maps an incoming link to the upstream endpoint(s) that should handle it.
-// `endpoint` is the path segment under API_BASE, e.g. "tiktok" -> /tiktok/download
-// `noDownloadSuffix` -> some endpoints (instagram) don't have the trailing /download
-// `kind` -> "yt" gets special handling (calls both ytmp3 + ytmp4), "terabox" returns
-// a manifest/file-list shape instead of a single media result.
+
 
 const RULES = [
   { name: 'YouTube', test: /(^|\.)youtube\.com$|(^|\.)youtu\.be$|(^|\.)music\.youtube\.com$/i, kind: 'yt' },

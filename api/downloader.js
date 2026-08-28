@@ -3,8 +3,6 @@ import { detectPlatform } from './_lib/platforms.js';
 import { toSocialResult, toManifestResult } from './_lib/normalize.js';
 import { makeToken } from './_lib/token.js';
 
-// Upstream source API. Override with API_BASE_URL in your Vercel project
-// env vars if you ever move off rahmad.cloud.
 const API_BASE = process.env.API_BASE_URL || 'https://api.rahmad.cloud/api';
 
 const client = axios.create({ timeout: 20000 });
@@ -37,10 +35,6 @@ export default async function handler(req, res) {
     return fail(res, 400, 'Platform belum didukung.');
   }
 
-  // Debug escape hatch: hit /api/downloader?url=...&debug=1 in a browser to
-  // see the *raw* upstream JSON, unmodified. Use this to check the real
-  // field names for a platform if media isn't showing up — copy that output
-  // back so the normalizer can be matched to it exactly instead of guessed.
   const debug = req.query.debug === '1';
 
   try {
@@ -101,9 +95,7 @@ export default async function handler(req, res) {
 
     const result = toSocialResult(raw);
     if (result.medias.length === 0) {
-      // Normalizer found no downloadable file — surface the upstream's own
-      // top-level field names so the mismatch can be diagnosed without
-      // needing another screenshot round-trip.
+
       const keys = raw && typeof raw === 'object' ? Object.keys(raw.result || raw.data || raw).join(', ') : '(none)';
       return fail(res, 502, `Tidak ada file yang terdeteksi dari ${platform.name}. Field upstream: ${keys}`);
     }

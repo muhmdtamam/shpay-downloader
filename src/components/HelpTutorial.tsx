@@ -1,10 +1,6 @@
 import { useState } from 'react';
 
-const STEPS = [
-  'Paste your link',
-  'Click Process and wait',
-  'Once converted, your media is ready to download',
-];
+const STEPS = ['Paste your link', 'Click process and wait', 'Once converted, your media is ready to download'];
 
 export default function HelpTutorial() {
   const [open, setOpen] = useState(false);
@@ -39,14 +35,17 @@ export default function HelpTutorial() {
                 <li key={i}>{s}</li>
               ))}
             </ol>
-            <a
-              className="help-dev-link"
-              href="https://me.shzpay.biz.id"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              dev info
-            </a>
+            <div className="help-modal-foot">
+              <span>&copy;2026 muhmdtamam</span>
+              <a
+                className="help-dev-btn"
+                href="https://me.shzpay.biz.id"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                dev info
+              </a>
+            </div>
           </div>
         </div>
       )}
