@@ -62,30 +62,21 @@ const MIME_TO_EXT = {
   'video/quicktime': 'mov',
   'video/x-matroska': 'mkv',
   'video/3gpp': '3gp',
-  'video/x-flv': 'flv',
-  'video/x-m4v': 'm4v',
   'audio/mpeg': 'mp3',
   'audio/mp4': 'm4a',
-  'audio/x-m4a': 'm4a',
   'audio/aac': 'aac',
   'audio/wav': 'wav',
   'audio/x-wav': 'wav',
   'audio/ogg': 'ogg',
   'audio/opus': 'opus',
-  'audio/flac': 'flac',
   'image/jpeg': 'jpg',
   'image/png': 'png',
   'image/webp': 'webp',
   'image/gif': 'gif',
-  'image/bmp': 'bmp',
-  'image/heic': 'heic',
-  'image/svg+xml': 'svg',
   'application/pdf': 'pdf',
   'application/zip': 'zip',
   'application/x-rar-compressed': 'rar',
   'application/vnd.rar': 'rar',
-  'application/x-7z-compressed': '7z',
-  'application/gzip': 'gz',
 };
 
 // Content-Types that mean "this is not the file, it's an error/API payload
@@ -164,62 +155,32 @@ export function httpGet(url, params) {
 const VERIFY_TIMEOUT = 6000;
 
 export async function verifyMediaUrl(url, extraHeaders = {}) {
-  const hasExtra = Object.keys(extraHeaders).length > 0;
-  // Try the plain request first, then — only if that fails — retry with the
-  // platform-specific headers (e.g. a Referer). Order matters: some CDNs
-  // reject a request that carries an unexpected Referer just as readily as
-  // one that's missing a required one, so guessing wrong in either
-  // direction can turn a working link into a false "dead" result. Trying
-  // both means neither guess can make things worse than checking with no
-  // extra headers at all.
-  const variants = hasExtra ? [{}, extraHeaders] : [{}];
+  const headers = { 'User-Agent': 'Mozilla/5.0', ...extraHeaders };
 
-  for (const extra of variants) {
-    const headers = { 'User-Agent': 'Mozilla/5.0', ...extra };
-
-    try {
-      const res = await axios.head(url, {
-        timeout: VERIFY_TIMEOUT,
-        maxRedirects: 5,
-        validateStatus: () => true,
-        headers,
-      });
-      if (res.status < 400 && !isNonFileResponse(res.headers['content-type'] || '')) return true;
-    } catch {
-      // fall through to the ranged-GET retry below
-    }
-
-    // Some CDNs (notably googlevideo) reject HEAD outright but accept a
-    // ranged GET — retry once with a tiny range before giving up entirely.
-    try {
-      const res = await axios.get(url, {
-        timeout: VERIFY_TIMEOUT,
-        maxRedirects: 5,
-        validateStatus: () => true,
-        responseType: 'arraybuffer',
-        headers: { ...headers, Range: 'bytes=0-2048' },
-      });
-      if (res.status < 400 && !isNonFileResponse(res.headers['content-type'] || '')) return true;
-    } catch {
-      // try the next header variant, if any
-    }
+  try {
+    const res = await axios.head(url, {
+      timeout: VERIFY_TIMEOUT,
+      maxRedirects: 5,
+      validateStatus: () => true,
+      headers,
+    });
+    if (res.status < 400 && !isNonFileResponse(res.headers['content-type'] || '')) return true;
+  } catch {
+    // fall through to the ranged-GET retry below
   }
 
-  return false;
-}
-
-// ---------------------------------------------------------------
-// Checks a whole batch of media entries (video/audio/image/whatever) in
-// parallel and returns only the ones that actually stream. This is what
-// stops a provider's dead/expired link — TikTok slideshow images and MP3
-// tracks included, not just YouTube — from ever being wrapped into a token
-// and handed to the client, where it would only surface as a failed
-// download once the browser actually tries to fetch it.
-// ---------------------------------------------------------------
-export async function verifyMedias(medias, extraHeaders = {}) {
-  if (!Array.isArray(medias) || medias.length === 0) return [];
-  const checks = await Promise.all(
-    medias.map(async (m) => ({ m, ok: m && m.url && (await verifyMediaUrl(m.url, extraHeaders)) }))
-  );
-  return checks.filter((c) => c.ok).map((c) => c.m);
+  // Some CDNs (notably googlevideo) reject HEAD outright but accept a
+  // ranged GET — retry once with a tiny range before giving up entirely.
+  try {
+    const res = await axios.get(url, {
+      timeout: VERIFY_TIMEOUT,
+      maxRedirects: 5,
+      validateStatus: () => true,
+      responseType: 'arraybuffer',
+      headers: { ...headers, Range: 'bytes=0-2048' },
+    });
+    return res.status < 400 && !isNonFileResponse(res.headers['content-type'] || '');
+  } catch {
+    return false;
+  }
 }

@@ -1,4 +1,4 @@
-import { httpGet } from './_lib.js';
+import { httpGet, extFromUrl } from './_lib.js';
 import { savefrom as savefromScrape } from '@bochilteam/scraper-savefrom';
 
 // Each provider below does exactly one thing: call one upstream source and
@@ -20,12 +20,88 @@ export async function terabox(url) {
   return nexray('terabox', url);
 }
 
+// --- api.rahmad.cloud ---
+// Flat response shape (confirmed working, e.g. ytmp3):
+//   { status, creator, title, thumbnail, audio_url }
+// Other endpoints on this host may nest under `result`/`data` or use
+// video_url/download_url/medias instead — this normalizer tries all of
+// those so every endpoint below works off the one function.
+function normalizeRahmad(raw, sourceLabel) {
+  if (!raw || raw.status !== true) return null;
+  const r = raw.result || raw.data || raw;
+  const medias = [];
+
+  const arr = r.medias || r.media || r.formats || (Array.isArray(r) ? r : Array.isArray(raw.data) ? raw.data : null);
+  if (Array.isArray(arr)) {
+    arr.forEach((m) => {
+      if (typeof m === 'string') {
+        medias.push({ url: m, extension: extFromUrl(m) || 'mp4', quality: '', type: /\.(mp3|m4a|aac)(\?|$)/i.test(m) ? 'audio' : /\.(jpg|jpeg|png|webp)(\?|$)/i.test(m) ? 'image' : 'video' });
+        return;
+      }
+      const mUrl = m.url || m.download_url || m.link || m.video_url || m.audio_url;
+      if (!mUrl) return;
+      medias.push({
+        url: mUrl,
+        extension: m.extension || m.ext || m.format || (m.audio_url ? 'mp3' : 'mp4'),
+        quality: m.quality || m.resolution || '',
+        type: m.type || (m.audio_url ? 'audio' : 'video'),
+      });
+    });
+  }
+
+  // Flat single-field shapes — this is what the confirmed-working ytmp3
+  // endpoint uses.
+  if (r.audio_url) medias.push({ url: r.audio_url, extension: 'mp3', quality: '', type: 'audio' });
+  if (r.video_url) medias.push({ url: r.video_url, extension: 'mp4', quality: '', type: 'video' });
+  if (medias.length === 0 && r.download_url) {
+    medias.push({ url: r.download_url, extension: r.format || 'mp4', quality: '', type: r.type || 'video' });
+  }
+  if (medias.length === 0 && typeof r.url === 'string') {
+    medias.push({ url: r.url, extension: r.format || 'mp4', quality: '', type: r.type || 'video' });
+  }
+
+  if (medias.length === 0) return null;
+
+  return {
+    status: true,
+    author: raw.creator || sourceLabel,
+    result: {
+      title: r.title || raw.title || '',
+      thumbnail: r.thumbnail || raw.thumbnail || '',
+      statistics: {},
+      medias,
+    },
+  };
+}
+
+async function rahmad(path, url) {
+  try {
+    const { data } = await httpGet(`https://api.rahmad.cloud/api/${path}`, { url });
+    return normalizeRahmad(data, 'rahmad.cloud');
+  } catch {
+    return null;
+  }
+}
+
+export const rahmadYtmp3 = (url) => rahmad('ytmp3/download', url);
+export const rahmadYtmp4 = (url) => rahmad('ytmp4/download', url);
+export const rahmadTiktok = (url) => rahmad('tiktok/download', url);
+export const rahmadInstagram = (url) => rahmad('instagram', url);
+export const rahmadFacebook = (url) => rahmad('facebook/download', url);
+export const rahmadTwitter = (url) => rahmad('twitter/download', url);
+export const rahmadPinterest = (url) => rahmad('pinterest/download', url);
+export const rahmadThreads = (url) => rahmad('threads/download', url);
+export const rahmadCapcut = (url) => rahmad('capcut/download', url);
+export const rahmadDouyin = (url) => rahmad('douyin/download', url);
+export const rahmadBluesky = (url) => rahmad('bluesky/download', url);
+export const rahmadSnapchat = (url) => rahmad('snapchat/download', url);
+export const rahmadSpotify = (url) => rahmad('spotify/download', url);
+export const rahmadSoundcloud = (url) => rahmad('soundcloud/download', url);
+export const rahmadTerabox = (url) => rahmad('terabox/download', url);
+
 // --- YouTube MP3 fix: scrape savefrom.net DIRECTLY (@bochilteam/scraper-savefrom) ---
-// This is the actual fix for the "no yt mp3 api" problem: instead of calling
-// a third-party API that merely wraps savefrom (and can die on its own), this
-// talks to savefrom.net itself. savefrom always gives back a real audio-only
-// track alongside the video, so this is what downloader.js tries FIRST for
-// every YouTube link.
+// Backup source for both video and audio, used if rahmad.cloud's dedicated
+// ytmp3/ytmp4 endpoints don't come through.
 export async function youtubeSavefromDirect(url) {
   try {
     const raw = await savefromScrape(url);
@@ -250,225 +326,4 @@ export async function douyin(url) {
 
 export async function aio(url) {
   return nexray('aio', url);
-}
-
-// Dedicated nexray TikTok endpoint (as opposed to the generic aio() catch-all
-// above) — tried before aio for TikTok specifically since a platform-specific
-// endpoint is less likely to mis-handle slideshow/photo posts.
-export async function tiktokNexray(url) {
-  return nexray('tiktok', url);
-}
-
-// api-faa.my.id TikTok endpoint. Response shape isn't confirmed the way
-// ytmp4's is, so this normalizes a few plausible shapes (a flat
-// download_url/video, or a photo-post shape with an `images` array plus a
-// separate music/audio track) before handing off to normalizeFlexible.
-export async function faaTiktok(url) {
-  try {
-    const { data } = await httpGet('https://api-faa.my.id/faa/tiktok', { url });
-    if (data && data.result && !data.result.medias) {
-      const images = data.result.images || data.result.photo || data.result.slides;
-      if (Array.isArray(images) && images.length > 0) {
-        data.result.medias = images.map((img) => ({
-          url: typeof img === 'string' ? img : img.url,
-          extension: 'jpg',
-          type: 'image',
-        }));
-        const music = data.result.music || data.result.audio_url || data.result.music_url;
-        if (music) data.result.medias.push({ url: music, extension: 'mp3', type: 'audio' });
-      }
-    }
-    return normalizeFlexible(data, 'api-faa');
-  } catch {
-    return null;
-  }
-}
-
-// --- rahmad.cloud: multi-platform provider, used as an extra fallback
-// alongside ab-downloader/nexray/synox for most platforms, and as the only
-// source for platforms (Bluesky, Snapchat, SoundCloud) that had none before.
-// Response shapes aren't uniform across its endpoints (ytmp3 for example
-// returns a flat { title, thumbnail, audio_url } with no nested "result"),
-// so normalizeRahmad() below is deliberately loose about where it looks.
-// ---------------------------------------------------------------
-
-function guessExt(u = '') {
-  const clean = u.split('?')[0].split('#')[0];
-  const m = clean.match(/\.([a-zA-Z0-9]{2,5})$/);
-  return m ? m[1].toLowerCase() : '';
-}
-
-function guessType(u = '') {
-  const ext = guessExt(u);
-  if (['mp3', 'm4a', 'aac', 'wav', 'ogg', 'opus'].includes(ext)) return 'audio';
-  if (['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp'].includes(ext)) return 'image';
-  return 'video';
-}
-
-function normalizeRahmad(raw, sourceLabel) {
-  if (!raw || raw.status !== true) return null;
-  const r = raw.result || raw.data || raw;
-  const medias = [];
-
-  const arr = r.medias || r.media || r.formats || r.downloads || r.urls;
-  if (Array.isArray(arr)) {
-    arr.forEach((m) => {
-      if (typeof m === 'string') {
-        medias.push({ url: m, extension: guessExt(m) || 'mp4', quality: '', type: guessType(m) });
-        return;
-      }
-      const mUrl = m.url || m.download_url || m.link || m.download;
-      if (!mUrl) return;
-      medias.push({
-        url: mUrl,
-        extension: m.extension || m.ext || m.format || guessExt(mUrl) || 'mp4',
-        quality: m.quality || m.resolution || '',
-        type: m.type || (m.audio ? 'audio' : guessType(mUrl)),
-      });
-    });
-  }
-
-  // Photo/slideshow posts (TikTok photo mode etc.): a list of image URLs
-  // plus a separate background-music track, rather than a video.
-  const images = r.images || r.photo || r.slides;
-  if (Array.isArray(images)) {
-    images.forEach((img) => {
-      const u = typeof img === 'string' ? img : img && img.url;
-      if (u) medias.push({ url: u, extension: guessExt(u) || 'jpg', quality: '', type: 'image' });
-    });
-  }
-  if (r.music || r.music_url) {
-    const m = r.music || r.music_url;
-    medias.push({ url: m, extension: guessExt(m) || 'mp3', quality: '', type: 'audio' });
-  }
-
-  if (r.audio_url) {
-    medias.push({ url: r.audio_url, extension: r.audio_format || guessExt(r.audio_url) || 'mp3', quality: '', type: 'audio' });
-  }
-  if (r.video_url) {
-    medias.push({ url: r.video_url, extension: r.video_format || guessExt(r.video_url) || 'mp4', quality: '', type: 'video' });
-  }
-
-  if (medias.length === 0) {
-    const single = r.download_url || r.url;
-    if (single) {
-      medias.push({
-        url: single,
-        extension: r.format || r.ext || guessExt(single) || 'mp4',
-        quality: r.quality || '',
-        type: r.type || guessType(single),
-      });
-    }
-  }
-
-  if (medias.length === 0) return null;
-
-  return {
-    status: true,
-    author: r.creator || sourceLabel,
-    result: {
-      title: r.title || '',
-      thumbnail: r.thumbnail || r.thumb || '',
-      statistics: {},
-      medias,
-    },
-  };
-}
-
-async function rahmad(path, url) {
-  try {
-    const { data } = await httpGet(`https://api.rahmad.cloud/api/${path}`, { url });
-    return normalizeRahmad(data, `rahmad.cloud/${path}`);
-  } catch {
-    return null;
-  }
-}
-
-export async function rahmadYtmp3(url) {
-  return rahmad('ytmp3/download', url);
-}
-
-export async function rahmadYtmp4(url) {
-  return rahmad('ytmp4/download', url);
-}
-
-// Combined YouTube source: hits ytmp3 + ytmp4 in parallel and merges them
-// into one result so the caller gets both an audio and a video media entry
-// from a single "source" slot, same as the other YouTube providers do.
-export async function rahmadYoutubeCombined(url) {
-  const [mp3, mp4] = await Promise.all([
-    rahmad('ytmp3/download', url).catch(() => null),
-    rahmad('ytmp4/download', url).catch(() => null),
-  ]);
-  if (!mp3 && !mp4) return null;
-
-  const medias = [];
-  if (mp4 && mp4.result.medias[0]) medias.push({ ...mp4.result.medias[0], type: 'video' });
-  if (mp3 && mp3.result.medias[0]) medias.push({ ...mp3.result.medias[0], type: 'audio' });
-  if (medias.length === 0) return null;
-
-  const base = mp4 || mp3;
-  return {
-    status: true,
-    author: 'rahmad.cloud',
-    result: {
-      title: base.result.title || '',
-      thumbnail: base.result.thumbnail || '',
-      statistics: {},
-      medias,
-    },
-  };
-}
-
-export async function rahmadBluesky(url) {
-  return rahmad('bluesky/download', url);
-}
-
-export async function rahmadCapcut(url) {
-  return rahmad('capcut/download', url);
-}
-
-export async function rahmadDouyin(url) {
-  return rahmad('douyin/download', url);
-}
-
-export async function rahmadFacebook(url) {
-  return rahmad('facebook/download', url);
-}
-
-// Note: no "/download" segment on this one — matches the endpoint as given.
-export async function rahmadInstagram(url) {
-  return rahmad('instagram', url);
-}
-
-export async function rahmadSnapchat(url) {
-  return rahmad('snapchat/download', url);
-}
-
-export async function rahmadPinterest(url) {
-  return rahmad('pinterest/download', url);
-}
-
-export async function rahmadSpotify(url) {
-  return rahmad('spotify/download', url);
-}
-
-export async function rahmadSoundcloud(url) {
-  return rahmad('soundcloud/download', url);
-}
-
-export async function rahmadTerabox(url) {
-  return rahmad('terabox/download', url);
-}
-
-export async function rahmadTiktok(url) {
-  return rahmad('tiktok/download', url);
-}
-
-export async function rahmadThreads(url) {
-  return rahmad('threads/download', url);
-}
-
-export async function rahmadTwitter(url) {
-  return rahmad('twitter/download', url);
 }

@@ -4,8 +4,8 @@ import {
   iconFor,
   formatBytes,
   makeToken,
+  firstSuccess,
   verifyMediaUrl,
-  verifyMedias,
 } from './_lib.js';
 import * as P from './_providers.js';
 import * as AB from './_ab.js';
@@ -32,45 +32,22 @@ const SOUNDCLOUD_REGEX = /soundcloud\.com/i;
 // browser tab.
 const YOUTUBE_FETCH_HEADERS = { Referer: 'https://www.youtube.com/', Origin: 'https://www.youtube.com' };
 
-// TikTok's CDN (muscdn/tiktokcdn/ibyteimg) is picky about a fetch showing up
-// with no Referer the way YouTube's is — used both when verifying a link and
-// when actually streaming it, so a "verified" link and the real download hit
-// the CDN the same way instead of getting treated differently.
-const TIKTOK_FETCH_HEADERS = { Referer: 'https://www.tiktok.com/' };
-
 // ---------------------------------------------------------------
 // Source priority: npm ab-downloader FIRST, direct-API providers as
 // fallback ONLY if ab-downloader errors/times out/returns nothing usable.
 // This is what lets a dead upstream inside ab-downloader "fail over" to
 // _providers.js instead of taking the whole request down with it.
-//
-// Both the ab-downloader result and every fallback candidate are verified
-// (see resolveVerified below) before being accepted — a source "succeeding"
-// with a link that's already dead is exactly what used to slip through as a
-// token the client could get, then fail on, turning into a broken/garbled
-// download on the client side.
 // ---------------------------------------------------------------
-async function abThenApi(abCall, apiCandidates, headers = {}) {
-  let data;
-  try {
-    data = await abCall();
-  } catch {
-    data = null;
-  }
-  if (data) {
-    const verified = await verifyMedias(data.result.medias || data.result.media || [], headers);
-    if (verified.length > 0) return { ...data, result: { ...data.result, medias: verified } };
-  }
-  return resolveVerified(apiCandidates, headers);
+async function abThenApi(abCall, apiCandidates) {
+  const data = await abCall();
+  if (data) return data;
+  return firstSuccess(apiCandidates);
 }
 
-// Tries each candidate source in order; for whichever one returns data, only
-// the media entries that actually verify (stream, aren't an error page) are
-// kept. If a source's links all turn out dead, its result is discarded
-// entirely and the next candidate is tried — so a partially-broken or fully
-// broken source never reaches the client as a usable-looking result.
-async function resolveVerified(sourceFns, headers = {}) {
-  for (const getSource of sourceFns) {
+// Tries each candidate in order, returns the first one whose requested
+// media `type` (audio/video) is present AND verified as actually streamable.
+async function pickVerified(candidates, type) {
+  for (const getSource of candidates) {
     let data;
     try {
       data = await getSource();
@@ -78,72 +55,67 @@ async function resolveVerified(sourceFns, headers = {}) {
       continue;
     }
     if (!data) continue;
-
-    const medias = data.result.medias || data.result.media || [];
-    const verified = await verifyMedias(medias, headers);
-    if (verified.length > 0) {
-      return { ...data, result: { ...data.result, medias: verified } };
+    const media = (data.result.medias || []).find((m) => m.type === type);
+    if (media && (await verifyMediaUrl(media.url, YOUTUBE_FETCH_HEADERS))) {
+      return { media, meta: data.result };
     }
   }
   return null;
 }
 
 // ---------------------------------------------------------------
-// YouTube MP3 fix: don't just trust whichever source answers first. Try
-// each source in priority order and VERIFY the audio link actually streams
-// (HEAD/ranged-GET, see _lib.js) before returning it. This is what stops a
-// dead/403 googlevideo link from ever reaching the user as a fake "MP3"
-// that turns into a failed .txt download.
+// YouTube MP3 fix: video and audio are resolved as two INDEPENDENT chains
+// (run in parallel), each with its own priority order, instead of trusting
+// one combined result. rahmad.cloud's dedicated ytmp3/ytmp4 endpoints go
+// first — confirmed working — with savefrom/ab-downloader/etc. as backups.
+// Every candidate is verified (HEAD/ranged-GET, see _lib.js) before it's
+// trusted, so a dead/403 link never reaches the user as a fake MP3 that
+// turns into a failed .txt download.
 // ---------------------------------------------------------------
 async function resolveYoutube(url) {
-  const sources = [
-    () => P.rahmadYoutubeCombined(url), // rahmad.cloud ytmp3+ytmp4 — confirmed working, tried first
-    () => P.youtubeSavefromDirect(url), // direct savefrom.net scrape — primary MP3 fix
-    () => AB.youtube(url), // ab-downloader
-    () => P.youtubeFaa(url), // fast dedicated mp4 endpoint (video only, no mp3)
-    () => P.youtubeSavefrom(url), // savefrom via siputzx wrapper
+  const audioCandidates = [
+    () => P.rahmadYtmp3(url),
+    () => P.youtubeSavefromDirect(url),
+    () => AB.youtube(url),
+    () => P.youtubeSavefrom(url),
+  ];
+  const videoCandidates = [
+    () => P.rahmadYtmp4(url),
+    () => P.youtubeSavefromDirect(url),
+    () => AB.youtube(url),
+    () => P.youtubeFaa(url),
+    () => P.youtubeSavefrom(url),
     () => P.synoxYoutube(url),
     () => P.synoxAllInOne(url),
   ];
 
-  let bestVideoOnly = null;
+  const [audioResult, videoResult] = await Promise.all([
+    pickVerified(audioCandidates, 'audio'),
+    pickVerified(videoCandidates, 'video'),
+  ]);
 
-  for (const getSource of sources) {
-    let data;
-    try {
-      data = await getSource();
-    } catch {
-      continue;
-    }
-    if (!data) continue;
+  if (!audioResult && !videoResult) return null;
 
-    const medias = data.result.medias || [];
-    const audio = medias.find((m) => m.type === 'audio');
-    const video = medias.find((m) => m.type === 'video');
+  const medias = [];
+  if (videoResult) medias.push(videoResult.media);
+  if (audioResult) medias.push(audioResult.media);
 
-    if (audio && (await verifyMediaUrl(audio.url, YOUTUBE_FETCH_HEADERS))) {
-      // Got a verified working MP3 track. If this source's video link is
-      // dead but an earlier source had a working one, keep the good video.
-      if (video && !(await verifyMediaUrl(video.url, YOUTUBE_FETCH_HEADERS)) && bestVideoOnly) {
-        const goodVideo = (bestVideoOnly.result.medias || []).find((m) => m.type === 'video');
-        if (goodVideo) data.result.medias = [goodVideo, ...medias.filter((m) => m.type !== 'video')];
-      }
-      return data;
-    }
+  const meta = (videoResult && videoResult.meta) || (audioResult && audioResult.meta) || {};
 
-    if (!bestVideoOnly && video && (await verifyMediaUrl(video.url, YOUTUBE_FETCH_HEADERS))) {
-      bestVideoOnly = data;
-    }
-  }
-
-  // Nothing produced a working MP3 anywhere — hand back whatever working
-  // video we found (if any) rather than failing the whole request.
-  return bestVideoOnly;
+  return {
+    status: true,
+    author: 'youtube (multi-source)',
+    result: {
+      title: meta.title || '',
+      thumbnail: meta.thumbnail || '',
+      statistics: {},
+      medias,
+    },
+  };
 }
 
 async function resolveSource(url) {
-  // Spotify: ab-downloader first, rahmad.cloud as a fallback now that a
-  // direct-API provider for it finally exists.
+  // Spotify: ab-downloader first, rahmad.cloud as backup.
   if (SPOTIFY_REGEX.test(url)) {
     return abThenApi(() => AB.spotify(url), [() => P.rahmadSpotify(url)]);
   }
@@ -152,35 +124,12 @@ async function resolveSource(url) {
     return resolveYoutube(url);
   }
 
-  // Bluesky, Snapchat, SoundCloud: no other provider in this project covers
-  // them, so rahmad.cloud is the only source.
-  if (BLUESKY_REGEX.test(url)) {
-    return P.rahmadBluesky(url);
-  }
-
-  if (SNAPCHAT_REGEX.test(url)) {
-    return P.rahmadSnapchat(url);
-  }
-
-  if (SOUNDCLOUD_REGEX.test(url)) {
-    return P.rahmadSoundcloud(url);
-  }
-
   if (INSTAGRAM_REGEX.test(url)) {
     return abThenApi(() => AB.igdl(url), [() => P.rahmadInstagram(url), () => P.aio(url), () => P.synoxAllInOne(url)]);
   }
 
   if (TIKTOK_REGEX.test(url)) {
-    // Order: ab-downloader first, then rahmad.cloud, then nexray, then
-    // api-faa — each candidate's media is verified (with a TikTok Referer
-    // header, since that CDN can 403 a plain server fetch) before being
-    // accepted; a candidate that fails verification is discarded and the
-    // next one is tried automatically.
-    return abThenApi(
-      () => AB.ttdl(url),
-      [() => P.rahmadTiktok(url), () => P.tiktokNexray(url), () => P.faaTiktok(url)],
-      TIKTOK_FETCH_HEADERS
-    );
+    return abThenApi(() => AB.ttdl(url), [() => P.rahmadTiktok(url), () => P.aio(url), () => P.synoxAllInOne(url)]);
   }
 
   if (FACEBOOK_REGEX.test(url)) {
@@ -215,6 +164,18 @@ async function resolveSource(url) {
     return abThenApi(() => AB.aio(url), [() => P.rahmadDouyin(url), () => P.douyin(url), () => P.aio(url), () => P.synoxAllInOne(url)]);
   }
 
+  if (BLUESKY_REGEX.test(url)) {
+    return abThenApi(() => P.rahmadBluesky(url), [() => AB.aio(url), () => P.aio(url)]);
+  }
+
+  if (SNAPCHAT_REGEX.test(url)) {
+    return abThenApi(() => P.rahmadSnapchat(url), [() => AB.aio(url), () => P.aio(url)]);
+  }
+
+  if (SOUNDCLOUD_REGEX.test(url)) {
+    return abThenApi(() => P.rahmadSoundcloud(url), [() => AB.aio(url), () => P.aio(url)]);
+  }
+
   // Anything unrecognized: ab-downloader's generic aio() first, then the
   // existing API aio/synox chain.
   return abThenApi(() => AB.aio(url), [() => P.aio(url), () => P.synoxAllInOne(url)]);
@@ -233,41 +194,36 @@ export default async function handler(req, res) {
     // --- TeraBox: distinct response shape (file list), single endpoint,
     // not covered by ab-downloader ---
     if (TERABOX_REGEX.test(url)) {
-      const data = await P.terabox(url);
+      let data = await P.terabox(url);
 
-      // Primary (nexray) TeraBox source returns a distinct file-list shape
-      // (result.file/result.files). rahmad.cloud is a different shape
-      // (normalized to result.medias like every other provider), so it's
-      // only used as a fallback here and adapted into the same file-list
-      // format rather than assumed to match nexray's structure.
       if (!data) {
-        const fallback = await P.rahmadTerabox(url);
-        if (!fallback) {
-          return res
-            .status(400)
-            .json({ status: false, message: 'Gagal ambil data dari TeraBox. Link mungkin invalid/private.' });
-        }
-
-        const files = (fallback.result.medias || []).map((m, i) => {
-          const ext = m.extension || extFromUrl(m.url) || 'bin';
-          const meta = iconFor(ext);
-          return {
-            name: `${(fallback.result.title || 'file').slice(0, 40)} #${i + 1}`,
-            size: null,
-            is_folder: false,
-            extension: ext,
-            icon: meta.icon,
-            type: m.type || meta.type,
-            url: makeToken(host, m.url, ext, m.type || meta.type),
+        // rahmad.cloud's terabox endpoint returns the generic medias shape,
+        // not TeraBox's native file-list shape — adapt it so the rest of
+        // this branch (which expects data.result.file) still works.
+        const alt = await P.rahmadTerabox(url);
+        if (alt) {
+          const altMedias = alt.result.medias || [];
+          data = {
+            status: true,
+            author: alt.author,
+            result: {
+              total_file: altMedias.length,
+              total_folder: 0,
+              file: altMedias.map((m, i) => ({
+                filename: `${(alt.result.title || 'file').slice(0, 40)}_${i + 1}.${m.extension || 'bin'}`,
+                size: null,
+                is_folder: false,
+                download_url: m.url,
+              })),
+            },
           };
-        });
+        }
+      }
 
-        return res.status(200).json({
-          status: true,
-          kind: 'terabox',
-          author: fallback.author,
-          result: { total_file: files.length, total_folder: 0, files },
-        });
+      if (!data) {
+        return res
+          .status(400)
+          .json({ status: false, message: 'Gagal ambil data dari TeraBox. Link mungkin invalid/private.' });
       }
 
       const rawFiles = data.result.file || data.result.files || [];

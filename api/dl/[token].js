@@ -1,14 +1,7 @@
 // Edge Function: streams the file straight through without buffering, so
 // large files (long videos, big archives, etc.) aren't cut off the way they
 // would be on a regular Node/Serverless Function (~4.5MB body limit).
-//
-// Pinned to the same region as api/downloader.js (see vercel.json) so the
-// IP that verifies a media link at "Proses" time and the IP that actually
-// streams it at click time are in the same network range. TikTok's CDN in
-// particular is known to block/rate-limit cloud IP ranges more aggressively
-// than most, so without this a link can check out fine from one Vercel PoP
-// and get rejected moments later from a different one.
-export const config = { runtime: 'edge', regions: ['sin1'] };
+export const config = { runtime: 'edge' };
 
 // Duplicated here (not imported) because this file runs on the Edge runtime,
 // which can't share the Node-only api/_lib.js module.
@@ -18,30 +11,21 @@ const MIME_TO_EXT = {
   'video/quicktime': 'mov',
   'video/x-matroska': 'mkv',
   'video/3gpp': '3gp',
-  'video/x-flv': 'flv',
-  'video/x-m4v': 'm4v',
   'audio/mpeg': 'mp3',
   'audio/mp4': 'm4a',
-  'audio/x-m4a': 'm4a',
   'audio/aac': 'aac',
   'audio/wav': 'wav',
   'audio/x-wav': 'wav',
   'audio/ogg': 'ogg',
   'audio/opus': 'opus',
-  'audio/flac': 'flac',
   'image/jpeg': 'jpg',
   'image/png': 'png',
   'image/webp': 'webp',
   'image/gif': 'gif',
-  'image/bmp': 'bmp',
-  'image/heic': 'heic',
-  'image/svg+xml': 'svg',
   'application/pdf': 'pdf',
   'application/zip': 'zip',
   'application/x-rar-compressed': 'rar',
   'application/vnd.rar': 'rar',
-  'application/x-7z-compressed': '7z',
-  'application/gzip': 'gz',
 };
 
 // Content-Types that mean "this isn't the file, it's an error page/API
@@ -62,72 +46,38 @@ export default async function handler(req) {
   const raw = parts[parts.length - 1] || '';
   const cleaned = raw.replace(/\.[a-zA-Z0-9]+$/, '');
 
-  // Error responses below also get a real filename via Content-Disposition
-  // instead of falling back to whatever the browser derives from the URL
-  // (which is how a failed request ends up saved on-device as the raw
-  // base64 token with a stray ".txt" extension guessed from the
-  // text/plain error body).
-  function errorResponse(message, status) {
-    const headers = new Headers({
-      'Content-Type': 'text/plain; charset=utf-8',
-      'Content-Disposition': 'inline; filename="gagal-download.txt"',
-    });
-    return new Response(message, { status, headers });
-  }
-
   if (!cleaned) {
-    return errorResponse('Link tidak valid', 400);
+    return new Response('Link tidak valid', { status: 400 });
   }
 
   let payload;
   try {
     payload = JSON.parse(base64UrlDecode(cleaned));
   } catch {
-    return errorResponse('Token tidak valid', 400);
+    return new Response('Token tidak valid', { status: 400 });
   }
 
   const { u: src, e: expectedExt, t: type } = payload;
   if (!src) {
-    return errorResponse('Link tidak valid', 400);
+    return new Response('Link tidak valid', { status: 400 });
   }
 
   try {
-    // Some CDNs reject a fetch that doesn't look like it came from the
-    // platform's own site; others reject one that carries an unexpected
-    // Referer just as readily. Rather than guess and commit, try the plain
-    // request first and only retry with the platform-specific header if
-    // that fails — so a wrong guess about what a given CDN wants can never
-    // make a working link fail.
-    const hostname = new URL(src).hostname;
-    const isYoutubeCdn = /(^|\.)googlevideo\.com$/i.test(hostname);
-    const isTiktokCdn = /tiktok|ibyteimg|musical|muscdn|byteoversea/i.test(hostname);
-
-    const headerVariants = [{ 'User-Agent': 'Mozilla/5.0' }];
+    // googlevideo.com (YouTube's CDN) sometimes rejects a fetch that's
+    // missing a matching Referer/Origin — add those only for that host so
+    // other platforms' CDNs (which can be picky about an unexpected
+    // Referer) aren't affected.
+    const isYoutubeCdn = /(^|\.)googlevideo\.com$/i.test(new URL(src).hostname);
+    const upstreamHeaders = { 'User-Agent': 'Mozilla/5.0' };
     if (isYoutubeCdn) {
-      headerVariants.push({
-        'User-Agent': 'Mozilla/5.0',
-        Referer: 'https://www.youtube.com/',
-        Origin: 'https://www.youtube.com',
-      });
-    } else if (isTiktokCdn) {
-      headerVariants.push({ 'User-Agent': 'Mozilla/5.0', Referer: 'https://www.tiktok.com/' });
+      upstreamHeaders.Referer = 'https://www.youtube.com/';
+      upstreamHeaders.Origin = 'https://www.youtube.com';
     }
 
-    let upstream = null;
-    for (const upstreamHeaders of headerVariants) {
-      try {
-        const attempt = await fetch(src, { headers: upstreamHeaders });
-        if (attempt.ok && attempt.body) {
-          upstream = attempt;
-          break;
-        }
-      } catch {
-        // try the next header variant, if any
-      }
-    }
+    const upstream = await fetch(src, { headers: upstreamHeaders });
 
-    if (!upstream) {
-      return errorResponse('Gagal ambil file dari sumber (link mungkin sudah kedaluwarsa).', 502);
+    if (!upstream.ok || !upstream.body) {
+      return new Response('Gagal ambil file dari sumber (link mungkin sudah kedaluwarsa).', { status: 502 });
     }
 
     const contentType = upstream.headers.get('content-type') || 'application/octet-stream';
@@ -138,7 +88,9 @@ export default async function handler(req) {
     // through would hand the user a "video.mp4" that's actually a page of
     // HTML text — refuse instead, so failures are visible as failures.
     if (NON_FILE_TYPES.includes(bareType)) {
-      return errorResponse('Sumber tidak mengembalikan file yang valid. Coba proses ulang link-nya.', 502);
+      return new Response('Sumber tidak mengembalikan file yang valid. Coba proses ulang link-nya.', {
+        status: 502,
+      });
     }
 
     // Trust the real Content-Type for the extension when we recognize it;
@@ -157,6 +109,6 @@ export default async function handler(req) {
     // Streamed straight through — never buffered in memory.
     return new Response(upstream.body, { status: 200, headers });
   } catch (err) {
-    return errorResponse('Gagal ambil file: ' + err.message, 500);
+    return new Response('Gagal ambil file: ' + err.message, { status: 500 });
   }
 }
