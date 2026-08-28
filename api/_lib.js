@@ -117,6 +117,34 @@ export function httpGet(url, params) {
   return axios.get(url, { params, timeout: PROVIDER_TIMEOUT, headers: { 'User-Agent': 'Mozilla/5.0' } });
 }
 
+export function sanitizeUrl(raw = '') {
+  let url = String(raw)
+    .trim()
+    .replace(/[\u200B-\u200D\uFEFF\u2060]/g, '');
+  if (!url) return url;
+  if (!/^https?:\/\//i.test(url)) url = `https://${url}`;
+  return url;
+}
+
+const SHORT_LINK_HOSTS = /^(vt|vm)\.tiktok\.com|fb\.watch|pin\.it|t\.co|bit\.ly|tinyurl\.com|s\.capcut\.com|v\.douyin\.com|on\.soundcloud\.com|instagr\.am$/i;
+
+export async function resolveRedirect(url) {
+  try {
+    const { hostname } = new URL(url);
+    if (!SHORT_LINK_HOSTS.test(hostname)) return url;
+    const res = await axios.get(url, {
+      timeout: 5000,
+      maxRedirects: 5,
+      validateStatus: () => true,
+      headers: { 'User-Agent': 'Mozilla/5.0' },
+    });
+    const finalUrl = res.request?.res?.responseUrl || res.request?.responseURL;
+    return finalUrl || url;
+  } catch {
+    return url;
+  }
+}
+
 const VERIFY_TIMEOUT = 6000;
 
 export async function verifyMediaUrl(url, extraHeaders = {}) {

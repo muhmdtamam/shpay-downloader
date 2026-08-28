@@ -5,6 +5,8 @@ import {
   formatBytes,
   makeToken,
   verifyMediaUrlPatient,
+  sanitizeUrl,
+  resolveRedirect,
 } from './_lib.js';
 import * as P from './_providers.js';
 import * as AB from './_ab.js';
@@ -175,10 +177,18 @@ async function resolveSource(url) {
 }
 
 export default async function handler(req, res) {
-  const { url } = req.query;
+  const rawUrl = req.query.url;
 
-  if (!url) {
+  if (!rawUrl) {
     return res.status(400).json({ status: false, message: 'Parameter url wajib diisi' });
+  }
+
+  let url;
+  try {
+    url = sanitizeUrl(rawUrl);
+    url = await resolveRedirect(url);
+  } catch {
+    url = sanitizeUrl(rawUrl);
   }
 
   const host = `https://${req.headers.host}`;

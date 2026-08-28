@@ -2,6 +2,7 @@ import { useState } from 'react';
 import Barcode from './components/Barcode';
 import IntakeForm from './components/IntakeForm';
 import ResultManifest from './components/ResultManifest';
+import HelpTutorial from './components/HelpTutorial';
 import { ApiResponse, ApiSuccess } from './types';
 
 function manifestNo() {
@@ -69,6 +70,8 @@ export default function App() {
         <Barcode seed="footer" bars={16} />
         <span>shpayz download &copy; {new Date().getFullYear()} muhmdtamam</span>
       </footer>
+
+      <HelpTutorial />
     </>
   );
 }
