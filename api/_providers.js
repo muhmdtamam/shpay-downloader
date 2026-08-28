@@ -252,6 +252,38 @@ export async function aio(url) {
   return nexray('aio', url);
 }
 
+// Dedicated nexray TikTok endpoint (as opposed to the generic aio() catch-all
+// above) — tried before aio for TikTok specifically since a platform-specific
+// endpoint is less likely to mis-handle slideshow/photo posts.
+export async function tiktokNexray(url) {
+  return nexray('tiktok', url);
+}
+
+// api-faa.my.id TikTok endpoint. Response shape isn't confirmed the way
+// ytmp4's is, so this normalizes a few plausible shapes (a flat
+// download_url/video, or a photo-post shape with an `images` array plus a
+// separate music/audio track) before handing off to normalizeFlexible.
+export async function faaTiktok(url) {
+  try {
+    const { data } = await httpGet('https://api-faa.my.id/faa/tiktok', { url });
+    if (data && data.result && !data.result.medias) {
+      const images = data.result.images || data.result.photo || data.result.slides;
+      if (Array.isArray(images) && images.length > 0) {
+        data.result.medias = images.map((img) => ({
+          url: typeof img === 'string' ? img : img.url,
+          extension: 'jpg',
+          type: 'image',
+        }));
+        const music = data.result.music || data.result.audio_url || data.result.music_url;
+        if (music) data.result.medias.push({ url: music, extension: 'mp3', type: 'audio' });
+      }
+    }
+    return normalizeFlexible(data, 'api-faa');
+  } catch {
+    return null;
+  }
+}
+
 // --- rahmad.cloud: multi-platform provider, used as an extra fallback
 // alongside ab-downloader/nexray/synox for most platforms, and as the only
 // source for platforms (Bluesky, Snapchat, SoundCloud) that had none before.
@@ -294,6 +326,20 @@ function normalizeRahmad(raw, sourceLabel) {
         type: m.type || (m.audio ? 'audio' : guessType(mUrl)),
       });
     });
+  }
+
+  // Photo/slideshow posts (TikTok photo mode etc.): a list of image URLs
+  // plus a separate background-music track, rather than a video.
+  const images = r.images || r.photo || r.slides;
+  if (Array.isArray(images)) {
+    images.forEach((img) => {
+      const u = typeof img === 'string' ? img : img && img.url;
+      if (u) medias.push({ url: u, extension: guessExt(u) || 'jpg', quality: '', type: 'image' });
+    });
+  }
+  if (r.music || r.music_url) {
+    const m = r.music || r.music_url;
+    medias.push({ url: m, extension: guessExt(m) || 'mp3', quality: '', type: 'audio' });
   }
 
   if (r.audio_url) {

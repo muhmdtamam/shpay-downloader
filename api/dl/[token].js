@@ -11,21 +11,30 @@ const MIME_TO_EXT = {
   'video/quicktime': 'mov',
   'video/x-matroska': 'mkv',
   'video/3gpp': '3gp',
+  'video/x-flv': 'flv',
+  'video/x-m4v': 'm4v',
   'audio/mpeg': 'mp3',
   'audio/mp4': 'm4a',
+  'audio/x-m4a': 'm4a',
   'audio/aac': 'aac',
   'audio/wav': 'wav',
   'audio/x-wav': 'wav',
   'audio/ogg': 'ogg',
   'audio/opus': 'opus',
+  'audio/flac': 'flac',
   'image/jpeg': 'jpg',
   'image/png': 'png',
   'image/webp': 'webp',
   'image/gif': 'gif',
+  'image/bmp': 'bmp',
+  'image/heic': 'heic',
+  'image/svg+xml': 'svg',
   'application/pdf': 'pdf',
   'application/zip': 'zip',
   'application/x-rar-compressed': 'rar',
   'application/vnd.rar': 'rar',
+  'application/x-7z-compressed': '7z',
+  'application/gzip': 'gz',
 };
 
 // Content-Types that mean "this isn't the file, it's an error page/API
@@ -46,20 +55,33 @@ export default async function handler(req) {
   const raw = parts[parts.length - 1] || '';
   const cleaned = raw.replace(/\.[a-zA-Z0-9]+$/, '');
 
+  // Error responses below also get a real filename via Content-Disposition
+  // instead of falling back to whatever the browser derives from the URL
+  // (which is how a failed request ends up saved on-device as the raw
+  // base64 token with a stray ".txt" extension guessed from the
+  // text/plain error body).
+  function errorResponse(message, status) {
+    const headers = new Headers({
+      'Content-Type': 'text/plain; charset=utf-8',
+      'Content-Disposition': 'inline; filename="gagal-download.txt"',
+    });
+    return new Response(message, { status, headers });
+  }
+
   if (!cleaned) {
-    return new Response('Link tidak valid', { status: 400 });
+    return errorResponse('Link tidak valid', 400);
   }
 
   let payload;
   try {
     payload = JSON.parse(base64UrlDecode(cleaned));
   } catch {
-    return new Response('Token tidak valid', { status: 400 });
+    return errorResponse('Token tidak valid', 400);
   }
 
   const { u: src, e: expectedExt, t: type } = payload;
   if (!src) {
-    return new Response('Link tidak valid', { status: 400 });
+    return errorResponse('Link tidak valid', 400);
   }
 
   try {
@@ -77,7 +99,7 @@ export default async function handler(req) {
     const upstream = await fetch(src, { headers: upstreamHeaders });
 
     if (!upstream.ok || !upstream.body) {
-      return new Response('Gagal ambil file dari sumber (link mungkin sudah kedaluwarsa).', { status: 502 });
+      return errorResponse('Gagal ambil file dari sumber (link mungkin sudah kedaluwarsa).', 502);
     }
 
     const contentType = upstream.headers.get('content-type') || 'application/octet-stream';
@@ -88,9 +110,7 @@ export default async function handler(req) {
     // through would hand the user a "video.mp4" that's actually a page of
     // HTML text — refuse instead, so failures are visible as failures.
     if (NON_FILE_TYPES.includes(bareType)) {
-      return new Response('Sumber tidak mengembalikan file yang valid. Coba proses ulang link-nya.', {
-        status: 502,
-      });
+      return errorResponse('Sumber tidak mengembalikan file yang valid. Coba proses ulang link-nya.', 502);
     }
 
     // Trust the real Content-Type for the extension when we recognize it;
@@ -109,6 +129,6 @@ export default async function handler(req) {
     // Streamed straight through — never buffered in memory.
     return new Response(upstream.body, { status: 200, headers });
   } catch (err) {
-    return new Response('Gagal ambil file: ' + err.message, { status: 500 });
+    return errorResponse('Gagal ambil file: ' + err.message, 500);
   }
 }

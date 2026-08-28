@@ -62,21 +62,30 @@ const MIME_TO_EXT = {
   'video/quicktime': 'mov',
   'video/x-matroska': 'mkv',
   'video/3gpp': '3gp',
+  'video/x-flv': 'flv',
+  'video/x-m4v': 'm4v',
   'audio/mpeg': 'mp3',
   'audio/mp4': 'm4a',
+  'audio/x-m4a': 'm4a',
   'audio/aac': 'aac',
   'audio/wav': 'wav',
   'audio/x-wav': 'wav',
   'audio/ogg': 'ogg',
   'audio/opus': 'opus',
+  'audio/flac': 'flac',
   'image/jpeg': 'jpg',
   'image/png': 'png',
   'image/webp': 'webp',
   'image/gif': 'gif',
+  'image/bmp': 'bmp',
+  'image/heic': 'heic',
+  'image/svg+xml': 'svg',
   'application/pdf': 'pdf',
   'application/zip': 'zip',
   'application/x-rar-compressed': 'rar',
   'application/vnd.rar': 'rar',
+  'application/x-7z-compressed': '7z',
+  'application/gzip': 'gz',
 };
 
 // Content-Types that mean "this is not the file, it's an error/API payload
@@ -183,4 +192,20 @@ export async function verifyMediaUrl(url, extraHeaders = {}) {
   } catch {
     return false;
   }
+}
+
+// ---------------------------------------------------------------
+// Checks a whole batch of media entries (video/audio/image/whatever) in
+// parallel and returns only the ones that actually stream. This is what
+// stops a provider's dead/expired link — TikTok slideshow images and MP3
+// tracks included, not just YouTube — from ever being wrapped into a token
+// and handed to the client, where it would only surface as a failed
+// download once the browser actually tries to fetch it.
+// ---------------------------------------------------------------
+export async function verifyMedias(medias, extraHeaders = {}) {
+  if (!Array.isArray(medias) || medias.length === 0) return [];
+  const checks = await Promise.all(
+    medias.map(async (m) => ({ m, ok: m && m.url && (await verifyMediaUrl(m.url, extraHeaders)) }))
+  );
+  return checks.filter((c) => c.ok).map((c) => c.m);
 }

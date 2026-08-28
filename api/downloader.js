@@ -4,8 +4,8 @@ import {
   iconFor,
   formatBytes,
   makeToken,
-  firstSuccess,
   verifyMediaUrl,
+  verifyMedias,
 } from './_lib.js';
 import * as P from './_providers.js';
 import * as AB from './_ab.js';
@@ -37,11 +37,49 @@ const YOUTUBE_FETCH_HEADERS = { Referer: 'https://www.youtube.com/', Origin: 'ht
 // fallback ONLY if ab-downloader errors/times out/returns nothing usable.
 // This is what lets a dead upstream inside ab-downloader "fail over" to
 // _providers.js instead of taking the whole request down with it.
+//
+// Both the ab-downloader result and every fallback candidate are verified
+// (see resolveVerified below) before being accepted — a source "succeeding"
+// with a link that's already dead is exactly what used to slip through as a
+// token the client could get, then fail on, turning into a broken/garbled
+// download on the client side.
 // ---------------------------------------------------------------
-async function abThenApi(abCall, apiCandidates) {
-  const data = await abCall();
-  if (data) return data;
-  return firstSuccess(apiCandidates);
+async function abThenApi(abCall, apiCandidates, headers = {}) {
+  let data;
+  try {
+    data = await abCall();
+  } catch {
+    data = null;
+  }
+  if (data) {
+    const verified = await verifyMedias(data.result.medias || data.result.media || [], headers);
+    if (verified.length > 0) return { ...data, result: { ...data.result, medias: verified } };
+  }
+  return resolveVerified(apiCandidates, headers);
+}
+
+// Tries each candidate source in order; for whichever one returns data, only
+// the media entries that actually verify (stream, aren't an error page) are
+// kept. If a source's links all turn out dead, its result is discarded
+// entirely and the next candidate is tried — so a partially-broken or fully
+// broken source never reaches the client as a usable-looking result.
+async function resolveVerified(sourceFns, headers = {}) {
+  for (const getSource of sourceFns) {
+    let data;
+    try {
+      data = await getSource();
+    } catch {
+      continue;
+    }
+    if (!data) continue;
+
+    const medias = data.result.medias || data.result.media || [];
+    const verified = await verifyMedias(medias, headers);
+    if (verified.length > 0) {
+      return { ...data, result: { ...data.result, medias: verified } };
+    }
+  }
+  return null;
 }
 
 // ---------------------------------------------------------------
@@ -127,7 +165,12 @@ async function resolveSource(url) {
   }
 
   if (TIKTOK_REGEX.test(url)) {
-    return abThenApi(() => AB.ttdl(url), [() => P.rahmadTiktok(url), () => P.aio(url), () => P.synoxAllInOne(url)]);
+    // TikTok specifically skips ab-downloader (per repeated failures on
+    // photo/slideshow posts and audio-only pulls) and goes straight through
+    // the direct-API chain: nexray's dedicated tiktok endpoint, then
+    // api-faa, then rahmad.cloud — each candidate's media links are
+    // verified before being accepted (see resolveVerified above).
+    return resolveVerified([() => P.tiktokNexray(url), () => P.faaTiktok(url), () => P.rahmadTiktok(url)]);
   }
 
   if (FACEBOOK_REGEX.test(url)) {
