@@ -37,9 +37,16 @@ export default async function handler(req, res) {
     return fail(res, 400, 'Platform belum didukung.');
   }
 
+  // Debug escape hatch: hit /api/downloader?url=...&debug=1 in a browser to
+  // see the *raw* upstream JSON, unmodified. Use this to check the real
+  // field names for a platform if media isn't showing up — copy that output
+  // back so the normalizer can be matched to it exactly instead of guessed.
+  const debug = req.query.debug === '1';
+
   try {
     if (platform.kind === 'terabox') {
       const raw = await callEndpoint(platform.endpoint, link, false);
+      if (debug) return res.status(200).json({ platform: platform.name, raw });
       if (!raw || raw.status === false) {
         return fail(res, 502, raw?.message || 'Gagal memproses tautan Terabox.');
       }
@@ -59,6 +66,8 @@ export default async function handler(req, res) {
 
       const video = videoRes.status === 'fulfilled' && videoRes.value?.status !== false ? videoRes.value : null;
       const audio = audioRes.status === 'fulfilled' && audioRes.value?.status !== false ? audioRes.value : null;
+
+      if (debug) return res.status(200).json({ platform: platform.name, video, audio });
 
       if (!video && !audio) {
         return fail(res, 502, 'Gagal memproses tautan YouTube.');
@@ -84,15 +93,26 @@ export default async function handler(req, res) {
     }
 
     const raw = await callEndpoint(platform.endpoint, link, platform.noDownloadSuffix);
+    if (debug) return res.status(200).json({ platform: platform.name, raw });
+
     if (!raw || raw.status === false) {
       return fail(res, 502, raw?.message || `Gagal memproses tautan ${platform.name}.`);
+    }
+
+    const result = toSocialResult(raw);
+    if (result.medias.length === 0) {
+      // Normalizer found no downloadable file — surface the upstream's own
+      // top-level field names so the mismatch can be diagnosed without
+      // needing another screenshot round-trip.
+      const keys = raw && typeof raw === 'object' ? Object.keys(raw.result || raw.data || raw).join(', ') : '(none)';
+      return fail(res, 502, `Tidak ada file yang terdeteksi dari ${platform.name}. Field upstream: ${keys}`);
     }
 
     return res.status(200).json({
       status: true,
       kind: 'social',
       author: raw.creator,
-      result: toSocialResult(raw),
+      result,
     });
   } catch (err) {
     const upstreamMessage = err?.response?.data?.message;

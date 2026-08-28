@@ -471,29 +471,6 @@ footer {
   font-size: 10px;
   letter-spacing: 0.06em;
   color: var(--ink-soft);
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.footer-links {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.dev-info-link {
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius);
-  padding: 3px 8px;
-  color: var(--ink-soft);
-  text-decoration: none;
-  font-size: 10px;
-  letter-spacing: 0.06em;
-  transition: color 0.15s, border-color 0.15s;
-}
-.dev-info-link:hover {
-  color: var(--blue);
-  border-color: var(--blue);
 }
 
 /* ---------- help / tutorial ---------- */
@@ -602,6 +579,24 @@ footer {
   font-size: 10.5px;
   font-weight: 700;
 }
+
+.help-dev-link {
+  display: block;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--line);
+  text-align: center;
+  color: var(--ink-soft);
+  text-decoration: none;
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  transition: color 0.15s;
+}
+.help-dev-link:hover {
+  color: var(--blue);
+}
+
 
 @media (prefers-reduced-motion: reduce) {
   * {

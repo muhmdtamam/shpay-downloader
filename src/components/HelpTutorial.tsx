@@ -39,6 +39,14 @@ export default function HelpTutorial() {
                 <li key={i}>{s}</li>
               ))}
             </ol>
+            <a
+              className="help-dev-link"
+              href="https://me.shzpay.biz.id"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              dev info
+            </a>
           </div>
         </div>
       )}
